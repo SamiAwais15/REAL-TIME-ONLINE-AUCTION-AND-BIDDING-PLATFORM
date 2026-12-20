@@ -1,0 +1,77 @@
+# ==============================
+# Dependencies
+# ==============================
+node_modules/
+
+# ==============================
+# Environment variables
+# ==============================
+.env
+.env.*
+*.env
+!.env.example
+
+# ==============================
+# React and Vite
+# ==============================
+dist/
+dist-ssr/
+build/
+.vite/
+*.local
+
+# ==============================
+# Logs
+# ==============================
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ==============================
+# Testing and coverage
+# ==============================
+coverage/
+.nyc_output/
+
+# ==============================
+# Editor and IDE files
+# ==============================
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ==============================
+# Operating system files
+# ==============================
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ==============================
+# Postman (private by default)
+# ==============================
+.postman/
+postman/
+*.postman_environment.json
+
+# ==============================
+# Sensitive credentials
+# ==============================
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+serviceAccountKey.json
+
+# ==============================
+# Temporary files and cache
+# ==============================
+.cache/
+tmp/
+temp/
+*.tmp

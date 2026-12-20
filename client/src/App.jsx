@@ -1,0 +1,542 @@
+import { useEffect, useState, useRef } from 'react';
+
+const currency = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+});
+
+async function api(path, options) {
+  const response = await fetch(`/api${path}`, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message ?? 'Request failed.');
+  return data;
+}
+
+
+function BidForm({ item, email, setItems }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const pending = useRef(null);
+
+  const minimum = item.highestBidCents == null
+    ? item.priceCents
+    : item.highestBidCents + 100;
+
+  async function submit(event) {
+    event.preventDefault();
+
+    if (busy) return;
+
+    const form = event.currentTarget;
+
+    const amountCents = Math.round(
+      Number(form.elements.amount.value) * 100
+    );
+
+    // Reuse the request ID when retrying the same bid
+
+    if (pending.current?.amountCents !== amountCents) {
+      pending.current = {
+        amountCents,
+        requestId: crypto.randomUUID(),
+      };
+    }
+
+    setBusy(true);
+    setMessage('');
+
+    try {
+      const bid = await api(
+        '/auctions/' + item._id + '/bids',
+        {
+          method: 'POST',
+
+          headers: {
+            'Content-Type': 'application/json',
+          },
+
+          body: JSON.stringify(pending.current),
+        }
+      );
+
+      pending.current = null;
+
+      form.reset();
+
+      setMessage(
+        'Bid accepted: ' +
+        currency.format(bid.amountCents / 100)
+      );
+
+    } catch (error) {
+      setMessage(error.message);
+    }
+
+    // Refresh marketplace prices after every attempt
+
+    try {
+      setItems(await api('/listings'));
+
+    } catch {
+      setMessage(previous =>
+        previous + ' Refresh to check the current price.'
+      );
+
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="bid-section">
+
+      <p>
+        Total bids: {item.bidCount ?? 0}
+      </p>
+
+      {item.highestBidCents != null && (
+        <p>
+          <strong>
+            Highest bid:{' '}
+            {currency.format(item.highestBidCents / 100)}
+          </strong>
+        </p>
+      )}
+
+      {!item.biddingOpen ? (
+        <p>Auction closed</p>
+
+      ) : email ? (
+        <form onSubmit={submit}>
+
+          <p>
+            Minimum bid:{' '}
+            {currency.format(minimum / 100)}
+          </p>
+
+          <label>
+            Your bid (USD){' '}
+
+            <input
+              name="amount"
+              type="number"
+              min={minimum / 100}
+              max="9999999.99"
+              step="0.01"
+              placeholder="Enter bid amount"
+              required
+              disabled={busy}
+            />
+          </label>
+
+          <button
+            type="submit"
+            disabled={busy}
+          >
+            {busy ? 'Placing bid...' : 'Place bid'}
+          </button>
+
+        </form>
+
+      ) : (
+        <p>Sign in to place a bid.</p>
+      )}
+
+      <p role="status">
+        {message}
+      </p>
+
+    </div>
+  );
+}
+
+function MyOrders() {
+
+  const [rows, setRows] = useState(null);
+
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+
+    api('/orders')
+      .then(setRows)
+      .catch(err => setError(err.message));
+
+  }, []);
+
+  return (
+    <section className="order-history">
+
+      <h2>My Orders and Auction Results</h2>
+
+      {error && (
+        <p role="alert">{error}</p>
+      )}
+
+      {!rows && !error && (
+        <p>Loading results...</p>
+      )}
+
+      {rows?.length === 0 && (
+        <p>No results yet.</p>
+      )}
+
+      {rows?.map(row => (
+
+        <article key={row.listing}>
+
+          <h3>{row.title}</h3>
+
+          <p>
+            Result: <strong>{row.result}</strong>
+          </p>
+
+          {row.amount != null && (
+            <p>
+              {row.result === 'Outbid'
+                ? 'Winning price'
+                : 'Final price'}
+
+              {' '}
+
+              {currency.format(row.amount / 100)}
+            </p>
+          )}
+
+          <p>
+            Date: {new Date(row.date).toLocaleString()}
+          </p>
+
+          {row.orderId && (
+            <small>
+              Order ID: {row.orderId}
+            </small>
+          )}
+
+          <hr />
+
+        </article>
+
+      ))}
+
+    </section>
+  );
+}
+
+export default function App() {
+
+  const [email, setEmail] = useState(null);
+  const [ready, setReady] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const [mode, setMode] = useState('auction');
+  const [items, setItems] = useState([]);
+  const [message, setMessage] = useState('');
+  const [loadingError, setLoadingError] = useState('');
+  const [buying, setBuying] = useState(null);
+
+const [lastOrder, setLastOrder] = useState('');
+
+  useEffect(() => {
+    api('/auth/me')
+      .then(account => setEmail(account.email))
+      .catch(error => setMessage(error.message))
+      .finally(() => setReady(true));
+
+    api('/listings')
+      .then(setItems)
+      .catch(error => setLoadingError(error.message));
+  }, []);
+
+  async function submitAccount(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setMessage('');
+
+    try {
+      const account = await api(registering ? '/auth/register' : '/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      });
+      form.reset();
+
+      if (registering) {
+        setRegistering(false);
+        setMessage('Account created. Sign in to publish a listing.');
+      } else {
+        setEmail(account.email);
+      }
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
+  async function signOut() {
+    try {
+      await api('/auth/logout', { method: 'POST' });
+      setEmail(null);
+      setMessage('Signed out.');
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
+  async function publish(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setMessage('');
+
+    try {
+      if (mode === 'auction') {
+        data.set('endsAt', new Date(data.get('endsAt')).toISOString());
+      }
+      await api('/listings', { method: 'POST', body: data });
+      form.reset();
+      setMode('auction');
+      setMessage('Listing published.');
+    } catch (error) {
+      setMessage(error.message);
+      return;
+    }
+
+    try {
+      setItems(await api('/listings'));
+      setLoadingError('');
+    } catch {
+      setLoadingError('Could not refresh the marketplace. Reload the page.');
+    }
+  }
+   
+  async function buy(item) {
+
+  const price = currency.format(
+    item.priceCents / 100
+  );
+
+  if (
+    buying ||
+    !window.confirm(
+      'Buy ' + item.title + ' for ' + price + '?'
+    )
+  ) {
+    return;
+  }
+
+  setBuying(item._id);
+
+  try {
+
+    const order = await api(
+      '/listings/' + item._id + '/purchase',
+      {
+        method: 'POST',
+      }
+    );
+
+    setLastOrder(order.orderId);
+
+    setMessage(
+      'Order placed for ' + item.title
+    );
+
+    // Update the displayed product status
+
+    setItems(previous =>
+      previous.map(row =>
+        row._id === item._id
+          ? { ...row, status: 'sold' }
+          : row
+      )
+    );
+
+  } catch (error) {
+
+    setMessage(error.message);
+
+  } finally {
+
+    setBuying(null);
+
+  }
+}
+
+  return (
+    <main>
+      <h1>Live Auction Platform</h1>
+      <p role="status">{message}</p>
+
+      {ready && (email ? (
+        <section>
+          <p>Signed in as {email}</p>
+          <button onClick={signOut}>Sign out</button>
+
+          <h2>Publish a listing</h2>
+          <form onSubmit={publish}>
+            <p><label>Title <input name="title" maxLength={100} required /></label></p>
+            <p><label>Description <textarea name="description" maxLength={1000} required /></label></p>
+            <p>
+              <label>
+                Sale type{' '}
+                <select name="mode" value={mode} onChange={event => setMode(event.target.value)}>
+                  <option value="auction">Auction</option>
+                  <option value="direct">Fixed price</option>
+                </select>
+              </label>
+            </p>
+            <p>
+              <label>
+                {mode === 'auction' ? 'Starting price' : 'Fixed price'} (USD){' '}
+                <input name="price" type="number" min="0.01" step="0.01" required />
+              </label>
+            </p>
+            {mode === 'auction' && (
+              <p><label>Ends at <input name="endsAt" type="datetime-local" required /></label></p>
+            )}
+            <p>
+              <label>
+                Product image{' '}
+                <input name="image" type="file" accept="image/jpeg,image/png,image/webp" required />
+              </label>
+            </p>
+            <button type="submit">Publish listing</button>
+          </form>
+        </section>
+      ) : (
+        <section>
+          <h2>{registering ? 'Create an account' : 'Sign in'}</h2>
+          <form key={String(registering)} onSubmit={submitAccount}>
+            <p><label>Email <input name="email" type="email" autoComplete="email" required /></label></p>
+            <p>
+              <label>
+                Password{' '}
+                <input
+                  name="password"
+                  type="password"
+                  autoComplete={registering ? 'new-password' : 'current-password'}
+                  minLength={registering ? 12 : undefined}
+                  required
+                />
+              </label>
+            </p>
+            <button type="submit">{registering ? 'Register' : 'Sign in'}</button>
+          </form>
+          <button onClick={() => { setRegistering(!registering); setMessage(''); }}>
+            {registering ? 'Back to sign in' : 'Create an account'}
+          </button>
+        </section>
+      ))}
+        
+        {email && (
+  <MyOrders key={email + lastOrder} />
+)}
+
+     <section>
+
+  <h2>Marketplace</h2>
+
+  {loadingError && (
+    <p role="alert">{loadingError}</p>
+  )}
+
+  {items.map(item => (
+
+    <article
+      key={item._id}
+      className="product-card"
+    >
+
+      <h3>{item.title}</h3>
+
+      <img
+        src={`/api/listings/${item._id}/image`}
+        alt={item.title}
+        width="240"
+        loading="lazy"
+      />
+
+      <p>{item.description}</p>
+
+      <p>
+        {item.mode === 'auction'
+          ? 'Starting price'
+          : 'Fixed price'}
+
+        {' '}
+
+        {currency.format(item.priceCents / 100)}
+      </p>
+
+      {item.endsAt && (
+        <p>
+          Ends: {new Date(item.endsAt).toLocaleString()}
+        </p>
+      )}
+
+      {/* Product status */}
+
+      {item.status === 'sold' && (
+        <p>
+          <strong>Sold</strong>
+        </p>
+      )}
+
+      {item.status === 'unsold' && (
+        <p>
+          <strong>Auction ended without bids</strong>
+        </p>
+      )}
+
+      {/* Direct purchasing */}
+
+      {item.mode === 'direct' &&
+        item.status === 'available' && (
+
+          item.isOwner ? (
+
+            <p>Your listing</p>
+
+          ) : !email ? (
+
+            <p>Sign in to buy.</p>
+
+          ) : (
+
+            <button
+              type="button"
+              disabled={Boolean(buying)}
+              onClick={() => buy(item)}
+            >
+
+              {buying === item._id
+                ? 'Placing order...'
+                : 'Buy Now'}
+
+            </button>
+          )
+        )
+      }
+
+      {/* Existing bidding functionality */}
+
+      {item.mode === 'auction' && (
+
+        <BidForm
+          item={item}
+          email={email}
+          setItems={setItems}
+        />
+
+      )}
+
+      <hr />
+
+    </article>
+
+  ))}
+
+</section>
+    </main>
+  );
+}

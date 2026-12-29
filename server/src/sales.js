@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { notifyUser } from './notifications.js';
+import { emitAlerts, notifyUser } from './notifications.js';
+import { announceListing, purchaseAlerts } from './marketplace.js';
 import { publishAuctionResult, resultAlerts } from './auctionResults.js';
 import { saveAlerts } from './inboxStore.js';
 
@@ -332,7 +333,7 @@ sales.post(
       });
     }
 
-    const [code, body] =
+    const [code, body, alerts] =
       await mongoose.connection.transaction(
         async session => {
 
@@ -397,17 +398,30 @@ sales.post(
             session
           );
 
-          return [201, {
-            orderId: order.id,
-          }];
+          const entries = purchaseAlerts(item, buyer);
+          await saveAlerts(entries, session);
+          return [201, { orderId: order.id }, entries];
         }
       );
 
+    // Only a newly committed sale may broadcast or push private receipts.
+    if (code === 201) {
+      const io = req.app.get('io');
+      announceListing(io, 'sold', listing.toLowerCase());
+      emitAlerts(io, alerts).catch(error => {
+        console.error('Purchase notification delivery failed', error.name);
+      });
+    }
     res.status(code).json(body);
   }
 );
 
 sales.get('/orders', requireUser, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const expected = req.get('X-Inbox-Account');
+  if (expected !== undefined && expected !== encodeURIComponent(req.session.email)) {
+    return res.status(409).json({ message: 'Account changed. Refresh this tab.' });
+  }
 
   const me = req.session.userId;
 

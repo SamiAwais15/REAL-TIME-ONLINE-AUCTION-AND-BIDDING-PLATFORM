@@ -1,4 +1,4 @@
-# Chunks 5.3–5.5 verification
+# Chunks 5.3–5.6 verification
 
 ## Automated checks
 
@@ -12,7 +12,18 @@ npm --prefix client run build
 
 The integration tests need a local MongoDB replica set on `127.0.0.1:27017`. They run on temporary databases with random names and remove them afterward. The API uses a free port. Allow about 35 seconds for account setup, two reminder scans and the closing scan. The concurrency test runs four competing scans and a repeat scan. It checks for one order on the sold auction and one closing event per listing.
 
-To check the inbox and result publisher without MongoDB, use `node --test server/test/inbox.test.mjs server/test/auctionResults.test.mjs`.
+To check the marketplace, inbox and result publisher without MongoDB, use `node --test server/test/marketplace.test.mjs server/test/inbox.test.mjs server/test/auctionResults.test.mjs`.
+
+## Check live marketplace updates
+
+Start the server and client as described below. From the repository root, run `node client/scripts/watch-marketplace.mjs` to monitor public events through Vite. The watcher defaults to `http://localhost:5173`. For a different client URL, set `MARKETPLACE_ORIGIN` to match your development origin.
+
+1. Open separate profiles for the seller, a buyer and a guest. Publish a fixed-price test item. Without reloading, check for **Your listing**, **Buy Now** and **Sign in to buy** respectively.
+2. Buy the item with the test buyer. All views should show **Sold**. Only the buyer and seller should see the new order and receipt in their own history.
+3. Publish several items, including an auction. Check for one card per item, a countdown and live bid updates. The marketplace displays the latest 50 listings.
+4. Disconnect the guest, sell another item and reconnect. Check that the card shows **Sold**. Sign out and switch accounts to check ownership, order history and the inbox.
+
+The automated integration tests also submit an invalid listing, replay a purchase and race two buyers for the same product. A successful race creates one order, one public sale event and one private notification for each party.
 
 ## Verify the panel in a browser
 

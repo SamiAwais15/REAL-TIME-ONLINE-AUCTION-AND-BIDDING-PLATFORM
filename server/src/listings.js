@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import multer from 'multer';
 import sharp from 'sharp';
 import { requireUser } from './auth.js';
+import { announceListing } from './marketplace.js';
 
 export const Listing = mongoose.model('Listing', new mongoose.Schema({
   seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -99,6 +100,7 @@ listings.get('/', async (request, response) => {
     },
   ]);
 
+  response.set('Cache-Control', 'private, no-store');
   response.json(items);
 });
 
@@ -164,5 +166,6 @@ listings.post('/', requireUser, upload.single('image'), async (request, response
     image,
   });
 
+  announceListing(request.app.get('io'), 'created', listing._id);
   response.status(201).json({ id: listing.id });
 });

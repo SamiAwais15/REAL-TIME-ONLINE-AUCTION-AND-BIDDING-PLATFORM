@@ -26,7 +26,7 @@ inbox.get('/', async (req, res) => {
   const filter = { recipient };
   if (before) filter._id = { $lt: before };
   const [rows, unreadCount] = await Promise.all([
-    Notification.find(filter).select('_id auctionId type message createdAt readAt')
+    Notification.find(filter).select('_id auctionId listingId type message createdAt readAt')
       .sort({ _id: -1 }).limit(pageSize + 1).lean(),
     Notification.countDocuments({ recipient, readAt: null }),
   ]);

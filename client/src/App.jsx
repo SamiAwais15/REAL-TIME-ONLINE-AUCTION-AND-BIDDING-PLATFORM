@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { LiveNotifications } from './LiveNotifications.jsx';
-import { useLiveListings, withDeadlines } from './useLiveListings.js';
+import { useLiveListings } from './useLiveListings.js';
+import { markSold } from './marketplaceSync.mjs';
 import { AuctionStatus } from './AuctionStatus.jsx';
 import { useOrderResults } from './useOrderResults.js';
 import { useAuctionConnection } from './useAuctionConnection.js';
@@ -21,12 +22,7 @@ async function api(path, options) {
 }
 
 
-async function fetchListings() {
-  const started = performance.now();
-  return withDeadlines(await api('/listings'), started);
-}
-
-function BidForm({ item, email, setItems }) {
+function BidForm({ item, email, refreshListings }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -84,19 +80,8 @@ function BidForm({ item, email, setItems }) {
 
     } catch (error) {
       setMessage(error.message);
-    }
-
-    // Refresh marketplace prices after every attempt
-
-    try {
-      setItems(await fetchListings());
-
-    } catch {
-      setMessage(previous =>
-        previous + ' Refresh to check the current price.'
-      );
-
     } finally {
+      refreshListings();
       setBusy(false);
     }
   }
@@ -157,8 +142,8 @@ function BidForm({ item, email, setItems }) {
   );
 }
 
-function MyOrders() {
-  const { rows, error } = useOrderResults();
+function MyOrders({ email }) {
+  const { rows, error } = useOrderResults(email);
 
   return (
     <section className="order-history">
@@ -223,13 +208,7 @@ export default function App() {
 
   const [email, setEmail] = useState(null);
   const [ready, setReady] = useState(false);
-  const [registering, setRegistering] = useState(false);
-  const [mode, setMode] = useState('auction');
-  const [items, setItems] = useLiveListings();
-  const [message, setMessage] = useState('');
-  const [loadingError, setLoadingError] = useState('');
-  const [buying, setBuying] = useState(null);
-  const [lastOrder, setLastOrder] = useState('');
+  const [accountNotice, setAccountNotice] = useState('');
   const accountChannel = useRef(null);
   const [sessionCheck, setSessionCheck] = useState(0);
   const refreshAccount = useCallback(() => setSessionCheck(value => value + 1), []);
@@ -251,26 +230,35 @@ export default function App() {
   useEffect(() => {
     let active = true;
     api('/auth/me')
-      .then(account => { if (active) setEmail(account.email); })
-      .catch(error => { if (active) setMessage(error.message); })
+      .then(account => {
+        if (!active) return;
+        setAccountNotice('');
+        setEmail(account.email);
+      })
+      .catch(error => { if (active) setAccountNotice(error.message); })
       .finally(() => { if (active) setReady(true); });
 
     return () => { active = false; };
   }, [sessionCheck]);
 
-  useEffect(() => {
-    if (!ready) return;
-    let active = true;
-    fetchListings()
-      .then(items => {
-        if (!active) return;
-        setItems(items);
-        setLoadingError('');
-      })
-      .catch(error => { if (active) setLoadingError(error.message); });
+  function changeAccount(nextEmail) {
+    setAccountNotice(nextEmail ? '' : 'Signed out.');
+    setEmail(nextEmail);
+    accountChannel.current?.postMessage('changed');
+  }
 
-    return () => { active = false; };
-  }, [ready, email, setItems]);
+  // Discard the previous account's cards, forms and pending UI updates together.
+  return <Marketplace key={email} email={email} ready={ready} changeAccount={changeAccount}
+    accountNotice={accountNotice} isConnected={isConnected} privateStatus={privateStatus} />;
+}
+
+function Marketplace({ email, ready, changeAccount, accountNotice, isConnected, privateStatus }) {
+  const [registering, setRegistering] = useState(false);
+  const [mode, setMode] = useState('auction');
+  const [items, setItems, refreshListings, marketplaceError] = useLiveListings(ready, email);
+  const [message, setMessage] = useState('');
+  const [buying, setBuying] = useState(null);
+  const [lastOrder, setLastOrder] = useState('');
 
   async function submitAccount(event) {
     event.preventDefault();
@@ -289,8 +277,7 @@ export default function App() {
         setRegistering(false);
         setMessage('Account created. Sign in to publish a listing.');
       } else {
-        setEmail(account.email);
-        accountChannel.current?.postMessage('changed');
+        changeAccount(account.email);
       }
     } catch (error) {
       setMessage(error.message);
@@ -300,9 +287,7 @@ export default function App() {
   async function signOut() {
     try {
       await api('/auth/logout', { method: 'POST' });
-      setEmail(null);
-      accountChannel.current?.postMessage('changed');
-      setMessage('Signed out.');
+      changeAccount(null);
     } catch (error) {
       setMessage(error.message);
     }
@@ -319,79 +304,38 @@ export default function App() {
         data.set('endsAt', new Date(data.get('endsAt')).toISOString());
       }
       await api('/listings', { method: 'POST', body: data });
+      refreshListings();
       form.reset();
       setMode('auction');
       setMessage('Listing published.');
     } catch (error) {
       setMessage(error.message);
-      return;
-    }
-
-    try {
-      setItems(await fetchListings());
-      setLoadingError('');
-    } catch {
-      setLoadingError('Could not refresh the marketplace. Reload the page.');
     }
   }
-   
+
   async function buy(item) {
+    const price = currency.format(item.priceCents / 100);
+    if (buying || !window.confirm('Buy ' + item.title + ' for ' + price + '?')) return;
 
-  const price = currency.format(
-    item.priceCents / 100
-  );
-
-  if (
-    buying ||
-    !window.confirm(
-      'Buy ' + item.title + ' for ' + price + '?'
-    )
-  ) {
-    return;
+    setBuying(item._id);
+    try {
+      const order = await api('/listings/' + item._id + '/purchase', { method: 'POST' });
+      setLastOrder(order.orderId);
+      setMessage('Order placed for ' + item.title);
+      setItems(previous => markSold(previous, item._id));
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      // The other buyer may have won the race even when this request failed.
+      refreshListings();
+      setBuying(null);
+    }
   }
-
-  setBuying(item._id);
-
-  try {
-
-    const order = await api(
-      '/listings/' + item._id + '/purchase',
-      {
-        method: 'POST',
-      }
-    );
-
-    setLastOrder(order.orderId);
-
-    setMessage(
-      'Order placed for ' + item.title
-    );
-
-    // Update the displayed product status
-
-    setItems(previous =>
-      previous.map(row =>
-        row._id === item._id
-          ? { ...row, status: 'sold' }
-          : row
-      )
-    );
-
-  } catch (error) {
-
-    setMessage(error.message);
-
-  } finally {
-
-    setBuying(null);
-
-  }
-}
 
   return (
     <main>
       <h1>Live Auction Platform</h1>
-      <p role="status">{message}</p>
+      <p role="status">{message || accountNotice}</p>
       <p role="status" style={{ color: isConnected ? '#16803c' : '#d33737', fontWeight: 'bold' }}>
         {isConnected ? '● Live connection established' : '● Connecting to live server...'}
       </p>
@@ -463,14 +407,17 @@ export default function App() {
         </section>
       ))}
         
-      {email && <MyOrders key={email + lastOrder} />}
+      {email && <MyOrders key={lastOrder} email={email} />}
 
      <section>
 
   <h2>Marketplace</h2>
 
-  {loadingError && (
-    <p role="alert">{loadingError}</p>
+  {marketplaceError && (
+    <p role="alert">
+      {marketplaceError}{' '}
+      <button type="button" onClick={refreshListings}>Retry now</button>
+    </p>
   )}
 
   {items.map(item => (
@@ -547,7 +494,7 @@ export default function App() {
 
       {item.mode === 'auction' && (
         <AuctionStatus item={item}>
-          <BidForm key={email} item={item} email={email} setItems={setItems} />
+          <BidForm item={item} email={email} refreshListings={refreshListings} />
         </AuctionStatus>
       )}
 

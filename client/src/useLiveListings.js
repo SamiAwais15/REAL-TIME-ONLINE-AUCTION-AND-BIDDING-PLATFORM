@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket } from './socket.js';
+import { keepLatest, markSold, mergeListings, startMarketSync } from './marketplaceSync.mjs';
 
 // Map the database clock to the browser's monotonic clock for both REST
 // and socket snapshots. A change to the computer's date cannot move a bid.
-export function withDeadlines(rows, started) {
+function withDeadlines(rows, started) {
   const midpoint = (started + performance.now()) / 2;
   return rows.map(({ serverNow, ...item }) => {
     if (item.status === 'active') {
@@ -14,35 +15,44 @@ export function withDeadlines(rows, started) {
   });
 }
 
-// One accepted bid adds exactly one to bidCount. Ignore older responses.
-function keepLatest(previous, incoming) {
-  if (!previous || previous.mode !== 'auction') return incoming;
-  const merged = { ...incoming };
-  if (previous.endsAt === incoming.endsAt && incoming.deadline == null) {
-    merged.deadline = previous.deadline;
-  }
-  if ((previous.bidCount ?? 0) > (incoming.bidCount ?? 0)) {
-    merged.bidCount = previous.bidCount;
-    merged.highestBidCents = previous.highestBidCents;
-  }
-  if (previous.biddingOpen === false) merged.biddingOpen = false;
-  if (previous.status === 'sold' || previous.status === 'unsold') {
-    merged.status = previous.status;
-  }
-  return merged;
+async function loadListings(signal) {
+  const started = performance.now();
+  const response = await fetch('/api/listings', {
+    credentials: 'same-origin', cache: 'no-store', signal,
+  });
+  if (!response.ok) throw new Error('Marketplace HTTP ' + response.status);
+  return withDeadlines(await response.json(), started);
 }
 
-export function useLiveListings() {
+export function useLiveListings(ready = true, email = null) {
   const [items, update] = useState([]);
-
-  // Keep the same interface as useState so publish(), buy() and BidForm still work.
+  const [marketplaceError, setError] = useState('');
+  const sync = useRef(null);
+  const refreshListings = useCallback(() => sync.current?.refresh(), []);
   const setItems = useCallback(next => {
-    update(previous => {
-      const rows = typeof next === 'function' ? next(previous) : next;
-      const byId = new Map(previous.map(item => [item._id, item]));
-      return rows.map(item => keepLatest(byId.get(item._id), item));
-    });
+    update(previous => mergeListings(previous,
+      typeof next === 'function' ? next(previous) : next));
   }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const controller = startMarketSync({
+      socket, load: loadListings, onRows: setItems, onError: setError,
+      onSold: id => update(previous => markSold(previous, id)),
+    });
+    sync.current = controller;
+    function resume() {
+      if (document.visibilityState === 'visible') controller.refresh();
+    }
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', controller.refresh);
+    return () => {
+      sync.current = null;
+      controller.stop();
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', controller.refresh);
+    };
+  }, [ready, email, setItems]);
 
   // The worker can take another scan to settle after bidding closes.
   const selection = items
@@ -114,5 +124,5 @@ export function useLiveListings() {
     };
   }, [selection]);
 
-  return [items, setItems];
+  return [items, setItems, refreshListings, marketplaceError];
 }

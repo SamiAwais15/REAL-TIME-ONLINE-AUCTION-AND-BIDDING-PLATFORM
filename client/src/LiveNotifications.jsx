@@ -3,6 +3,7 @@ import { socket } from './socket.js';
 import './inbox.css';
 
 const labels = {
+  'direct-purchased': 'Purchased', 'direct-sold': 'Sold',
   'new-bid': 'New bid', leading: 'Leading', outbid: 'Outbid', ending: 'Ending soon',
   'auction-sold': 'Sold', 'auction-unsold': 'Unsold',
   'auction-won': 'Won', 'auction-lost': 'Auction ended',

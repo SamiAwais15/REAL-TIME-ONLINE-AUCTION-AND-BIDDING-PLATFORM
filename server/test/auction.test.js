@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { io } from 'socket.io-client';
+import { markSold, mergeListings, startMarketSync } from '../../client/src/marketplaceSync.mjs';
 
 // Always use a new database on the local replica set, independent of .env.
 const database = 'auction_test_' + randomUUID().replaceAll('-', '');
@@ -91,13 +92,15 @@ async function connect(t, user, expectedStatus = 'joined', auth = {}) {
   const alerts = [];
   const updates = [];
   const statuses = [];
+  const market = [];
+  socket.on('marketplace:changed', event => market.push(event));
   socket.on('notification:new', note => alerts.push(note));
   socket.on('bid:updated', bid => updates.push(bid));
   socket.on('notification:status', code => statuses.push(code));
   socket.on('connect_error', error => statuses.push(error.message));
   await waitUntil(() => statuses.length, 'socket session status');
   assert.equal(statuses[0], expectedStatus);
-  return { socket, alerts, updates, statuses };
+  return { socket, alerts, updates, statuses, market };
 }
 
 async function publish(mode, duration = 3600000) {
@@ -182,8 +185,24 @@ test('logout revokes an open socket without affecting another session for the sa
   assert.equal(current.alerts[0].type, 'new-bid');
 });
 
-test('fixed price purchases remain idempotent and visible in orders', async () => {
+test('listing creation and sale are public, receipts are private and retries are silent', async t => {
+  const clients = await Promise.all([
+    connect(t, seller), connect(t, bob), connect(t, alice), connect(t, null, 'guest'),
+  ]);
+  const [owner, buyer, other, guest] = clients;
+  const invalid = new FormData();
+  for (const [field, value] of Object.entries({
+    title: 'Missing image', description: 'Invalid listing', mode: 'direct', price: '10.00',
+  })) invalid.set(field, value);
+  await request('/listings', { cookie: seller.cookie, body: invalid, status: 400 });
   const id = await publish('direct');
+  await waitUntil(() => clients.every(c => c.market.length), 'new listing');
+  for (const user of [seller, bob, alice, null]) {
+    const { data } = await request('/listings', user ?? {});
+    const item = data.find(row => row._id === id);
+    assert.equal(item.isOwner, user === seller);
+    assert.equal(item.status, 'available');
+  }
   const path = '/listings/' + id + '/purchase';
   await request(path, { cookie: seller.cookie, body: {}, status: 409 });
   const purchase = { cookie: bob.cookie, body: {} };
@@ -192,6 +211,65 @@ test('fixed price purchases remain idempotent and visible in orders', async () =
   await request(path, { cookie: alice.cookie, body: {}, status: 409 });
   const orders = (await request('/orders', bob)).data;
   assert.equal(orders.find(row => row.listing === id).result, 'Purchased');
+  await waitUntil(() => clients.every(c => c.market.length >= 2) &&
+    buyer.alerts.length && owner.alerts.length, 'committed purchase');
+  for (const client of clients) {
+    assert.deepEqual(client.market, [
+      { kind: 'created', listingId: id }, { kind: 'sold', listingId: id },
+    ]);
+  }
+  assert.deepEqual([...guest.alerts, ...other.alerts], []);
+  for (const [user, client, type] of [[seller, owner, 'direct-sold'], [bob, buyer, 'direct-purchased']]) {
+    const notes = (await history(user)).items.filter(note => note.listingId === id);
+    assert.deepEqual(notes.map(n => n.type), [type]);
+    assert.equal(notes[0].readAt, null);
+    assert.equal(notes[0].auctionId, undefined);
+    assert.deepEqual(client.alerts.map(n => n.type), [type]);
+  }
+  assert.equal((await history(alice)).items.some(n => n.listingId === id), false);
+  assert.equal((await request('/listings')).data.find(row => row._id === id).status, 'sold');
+});
+
+test('competing buyers create one order, one public sale and two receipts', async t => {
+  const guest = await connect(t, null, 'guest');
+  const id = await publish('direct');
+  const responses = await Promise.all([alice, bob].map(user =>
+    fetch(base + '/api/listings/' + id + '/purchase', {
+      method: 'POST', headers: { Cookie: user.cookie, Origin: origin },
+    })
+  ));
+  assert.deepEqual(responses.map(r => r.status).sort(), [201, 409]);
+  const listing = new mongoose.Types.ObjectId(id);
+  const db = mongoose.connection.db;
+  assert.equal(await db.collection('orders').countDocuments({ listing }), 1);
+  assert.equal(await db.collection('notifications').countDocuments({ listingId: listing }), 2);
+  await waitUntil(() => guest.market.length >= 2, 'public sale');
+  assert.deepEqual(guest.market.map(event => event.kind), ['created', 'sold']);
+});
+
+test('a guest catches up after disconnect and the offline seller recovers the order and receipt', async t => {
+  const guest = await connect(t, null, 'guest');
+  let cards = [];
+  const sync = startMarketSync({
+    socket: guest.socket,
+    load: async signal => (await fetch(base + '/api/listings', { signal })).json(),
+    onRows: rows => { cards = mergeListings(cards, rows); },
+    onSold: id => { cards = markSold(cards, id); },
+    onError: message => assert.equal(message, ''),
+  });
+  t.after(() => sync.stop());
+  const ids = await Promise.all([publish('direct'), publish('direct'), publish('auction')]);
+  await waitUntil(() => ids.every(id => cards.some(c => c._id === id)), 'listing burst');
+  assert.equal(cards.length, new Set(cards.map(c => c._id)).size);
+  guest.socket.disconnect();
+  const id = await publish('direct');
+  await request('/listings/' + id + '/purchase', { cookie: alice.cookie, body: {}, status: 201 });
+  guest.socket.connect();
+  await waitUntil(() => cards.some(c => c._id === id && c.status === 'sold'), 'sold on reconnect');
+  assert.ok(!guest.market.some(event => event.listingId === id));
+  const orders = (await request('/orders', seller)).data;
+  assert.equal(orders.find(row => row.listing === id).result, 'Sold');
+  assert.equal((await history(seller)).items.find(n => n.listingId === id).type, 'direct-sold');
 });
 
 test('the worker sends one ending reminder per participant across two scans', async t => {

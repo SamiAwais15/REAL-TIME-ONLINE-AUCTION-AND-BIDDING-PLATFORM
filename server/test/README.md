@@ -1,4 +1,4 @@
-# Chunks 5.3–5.6 verification
+# Chunks 5.3–6 verification
 
 ## Automated checks
 
@@ -12,7 +12,18 @@ npm --prefix client run build
 
 The integration tests need a local MongoDB replica set on `127.0.0.1:27017`. They run on temporary databases with random names and remove them afterward. The API uses a free port. Allow about 35 seconds for account setup, two reminder scans and the closing scan. The concurrency test runs four competing scans and a repeat scan. It checks for one order on the sold auction and one closing event per listing.
 
-To check the marketplace, inbox and result publisher without MongoDB, use `node --test server/test/marketplace.test.mjs server/test/inbox.test.mjs server/test/auctionResults.test.mjs`.
+To check all four modules without MongoDB, use `node --test server/test/dashboard.test.mjs server/test/marketplace.test.mjs server/test/inbox.test.mjs server/test/auctionResults.test.mjs`.
+
+## Check the dashboard and account settings
+
+Sign in to a test account and open **My dashboard** beside **Sign out**. Summary totals cover the entire account. Each view displays up to eight records per page, including items older than the public marketplace's latest 50.
+
+1. Publish listings and compare the status filters with the marketplace. Check that another user's listings are absent.
+2. Bid twice on the same auction. **Active bids** groups those bids, while **Bid history** shows both. Outbid that account in a second profile and verify the first dashboard updates.
+3. Check auction wins and fixed-price purchases separately. **Sales** includes both kinds of orders. The sales value is the sum of order prices in USD.
+4. Open **Settings** to change the private display name. On a disposable account, sign in from two browser profiles and change the password. Both sessions should lose access. Sign back in with the new password and confirm that activity and the saved name remain.
+
+The [dashboard Postman collection](Dashboard-6.postman_collection.json) uses the existing sign-in cookie. Set `dashboardBase` and `dashboardOrigin` if your ports differ. The final four requests expect HTTP 400. The missing-password check counts toward the limit of five change attempts per account in 15 minutes.
 
 ## Check live marketplace updates
 

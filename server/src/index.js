@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { initializeSocket } from './socket.js';
 import { inbox } from './inbox.js';
 import { Notification } from './inboxStore.js';
+import { installDashboard } from './dashboard.js';
 
 try {
   process.loadEnvFile(new URL('../.env', import.meta.url));
@@ -86,6 +87,9 @@ async function start() {
   });
 
   app.use('/api', sessionMiddleware);
+  const io = initializeSocket(server, sessionMiddleware);
+  app.set('io', io);
+  await installDashboard(app, io);
 
   app.use('/api/auth', auth);
   app.use('/api/listings', listings);
@@ -108,9 +112,6 @@ async function start() {
     console.error(error);
     response.status(500).json({ message: 'Something went wrong. Try again.' });
   });
-
-  const io = initializeSocket(server, sessionMiddleware);
-  app.set('io', io);
 
   server.listen(port, () => {
     console.log(`API listening at http://localhost:${server.address().port}`);

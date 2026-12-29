@@ -1,0 +1,599 @@
+{
+  "info": {
+    "name": "Live Auction • Chunk 6 — Dashboard",
+    "description": "Use your existing Postman Login User request first. The collection reads only dashboard data and submits invalid input to exercise validation. It will not change a password or update a name.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "dashboardBase",
+      "value": "http://localhost:5000"
+    },
+    {
+      "key": "dashboardOrigin",
+      "value": "http://localhost:5173"
+    }
+  ],
+  "item": [
+    {
+      "name": "My listings",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?view=listings",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "view",
+              "value": "listings"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Private dashboard response', () => {",
+              " const d = pm.response.json();",
+              " pm.expect(d.profile).to.have.all.keys('email','displayName','joined');",
+              " pm.expect(d.rows).to.be.an('array');",
+              " pm.expect(d.rows.length).to.be.at.most(8);",
+              " pm.expect(d.hasMore).to.be.a('boolean');",
+              " pm.expect(d.stats.salesCents).to.be.at.least(0);",
+              " pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+              " d.rows.forEach(row => ['buyer','seller','bidder','passwordHash'].forEach(k=>pm.expect(row).not.to.have.property(k)));",
+              " pm.expect(d.view).to.equal('listings');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "My active",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?view=active",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "view",
+              "value": "active"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Private dashboard response', () => {",
+              " const d = pm.response.json();",
+              " pm.expect(d.profile).to.have.all.keys('email','displayName','joined');",
+              " pm.expect(d.rows).to.be.an('array');",
+              " pm.expect(d.rows.length).to.be.at.most(8);",
+              " pm.expect(d.hasMore).to.be.a('boolean');",
+              " pm.expect(d.stats.salesCents).to.be.at.least(0);",
+              " pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+              " d.rows.forEach(row => ['buyer','seller','bidder','passwordHash'].forEach(k=>pm.expect(row).not.to.have.property(k)));",
+              " pm.expect(d.view).to.equal('active');d.rows.forEach(r=>pm.expect(r.mode).to.equal('auction'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "My bids",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?view=bids",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "view",
+              "value": "bids"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Private dashboard response', () => {",
+              " const d = pm.response.json();",
+              " pm.expect(d.profile).to.have.all.keys('email','displayName','joined');",
+              " pm.expect(d.rows).to.be.an('array');",
+              " pm.expect(d.rows.length).to.be.at.most(8);",
+              " pm.expect(d.hasMore).to.be.a('boolean');",
+              " pm.expect(d.stats.salesCents).to.be.at.least(0);",
+              " pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+              " d.rows.forEach(row => ['buyer','seller','bidder','passwordHash'].forEach(k=>pm.expect(row).not.to.have.property(k)));",
+              " pm.expect(d.view).to.equal('bids');d.rows.forEach(r=>pm.expect(r.mode).to.equal('auction'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "My wins",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?view=wins",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "view",
+              "value": "wins"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Private dashboard response', () => {",
+              " const d = pm.response.json();",
+              " pm.expect(d.profile).to.have.all.keys('email','displayName','joined');",
+              " pm.expect(d.rows).to.be.an('array');",
+              " pm.expect(d.rows.length).to.be.at.most(8);",
+              " pm.expect(d.hasMore).to.be.a('boolean');",
+              " pm.expect(d.stats.salesCents).to.be.at.least(0);",
+              " pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+              " d.rows.forEach(row => ['buyer','seller','bidder','passwordHash'].forEach(k=>pm.expect(row).not.to.have.property(k)));",
+              " pm.expect(d.view).to.equal('wins');d.rows.forEach(r=>pm.expect(r.mode).to.equal('auction'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "My purchases",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?view=purchases",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "view",
+              "value": "purchases"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Private dashboard response', () => {",
+              " const d = pm.response.json();",
+              " pm.expect(d.profile).to.have.all.keys('email','displayName','joined');",
+              " pm.expect(d.rows).to.be.an('array');",
+              " pm.expect(d.rows.length).to.be.at.most(8);",
+              " pm.expect(d.hasMore).to.be.a('boolean');",
+              " pm.expect(d.stats.salesCents).to.be.at.least(0);",
+              " pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+              " d.rows.forEach(row => ['buyer','seller','bidder','passwordHash'].forEach(k=>pm.expect(row).not.to.have.property(k)));",
+              " pm.expect(d.view).to.equal('purchases');d.rows.forEach(r=>pm.expect(r.mode).to.equal('direct'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "My sales",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?view=sales",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "view",
+              "value": "sales"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Private dashboard response', () => {",
+              " const d = pm.response.json();",
+              " pm.expect(d.profile).to.have.all.keys('email','displayName','joined');",
+              " pm.expect(d.rows).to.be.an('array');",
+              " pm.expect(d.rows.length).to.be.at.most(8);",
+              " pm.expect(d.hasMore).to.be.a('boolean');",
+              " pm.expect(d.stats.salesCents).to.be.at.least(0);",
+              " pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+              " d.rows.forEach(row => ['buyer','seller','bidder','passwordHash'].forEach(k=>pm.expect(row).not.to.have.property(k)));",
+              " pm.expect(d.view).to.equal('sales');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Live auction filter",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?view=listings&filter=live",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "view",
+              "value": "listings"
+            },
+            {
+              "key": "filter",
+              "value": "live"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Private dashboard response', () => {",
+              " const d = pm.response.json();",
+              " pm.expect(d.profile).to.have.all.keys('email','displayName','joined');",
+              " pm.expect(d.rows).to.be.an('array');",
+              " pm.expect(d.rows.length).to.be.at.most(8);",
+              " pm.expect(d.hasMore).to.be.a('boolean');",
+              " pm.expect(d.stats.salesCents).to.be.at.least(0);",
+              " pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+              " d.rows.forEach(row => ['buyer','seller','bidder','passwordHash'].forEach(k=>pm.expect(row).not.to.have.property(k)));",
+              " d.rows.forEach(r=>pm.expect(r.status).to.equal('active'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Page two",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?view=listings&page=2",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "view",
+              "value": "listings"
+            },
+            {
+              "key": "page",
+              "value": "2"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Private dashboard response', () => {",
+              " const d = pm.response.json();",
+              " pm.expect(d.profile).to.have.all.keys('email','displayName','joined');",
+              " pm.expect(d.rows).to.be.an('array');",
+              " pm.expect(d.rows.length).to.be.at.most(8);",
+              " pm.expect(d.hasMore).to.be.a('boolean');",
+              " pm.expect(d.stats.salesCents).to.be.at.least(0);",
+              " pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+              " d.rows.forEach(row => ['buyer','seller','bidder','passwordHash'].forEach(k=>pm.expect(row).not.to.have.property(k)));",
+              " pm.expect(d.page).to.equal(2);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject invalid page",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?page=0",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "page",
+              "value": "0"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject account selector",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard?userId=invalid",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard"
+          ],
+          "query": [
+            {
+              "key": "userId",
+              "value": "invalid"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject blank display name",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard/profile",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard",
+            "profile"
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"displayName\": \" \"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject missing passwords",
+      "request": {
+        "url": {
+          "raw": "{{dashboardBase}}/api/dashboard/password",
+          "host": [
+            "{{dashboardBase}}"
+          ],
+          "path": [
+            "api",
+            "dashboard",
+            "password"
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{dashboardOrigin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

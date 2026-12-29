@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { LiveNotifications } from './LiveNotifications.jsx';
+import { AccountDashboard } from './AccountDashboard.jsx';
 import { useLiveListings } from './useLiveListings.js';
 import { markSold } from './marketplaceSync.mjs';
 import { AuctionStatus } from './AuctionStatus.jsx';
@@ -349,6 +350,7 @@ function Marketplace({ email, ready, changeAccount, accountNotice, isConnected, 
       {ready && (email ? (
         <section>
           <p>Signed in as {email}</p>
+          <AccountDashboard key={'dashboard-' + email} email={email} />
           <button onClick={signOut}>Sign out</button>
 
           <h2>Publish a listing</h2>

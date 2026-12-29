@@ -103,7 +103,7 @@ async function connect(t, user, expectedStatus = 'joined', auth = {}) {
   return { socket, alerts, updates, statuses, market };
 }
 
-async function publish(mode, duration = 3600000) {
+async function publish(mode, duration = 3600000, owner = seller) {
   const body = new FormData();
   body.set('title', 'Desk clock');
   body.set('description', 'Test listing');
@@ -112,7 +112,7 @@ async function publish(mode, duration = 3600000) {
   if (mode === 'auction') body.set('endsAt', new Date(Date.now() + duration).toISOString());
   const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'blue' } }).png().toBuffer();
   body.set('image', new Blob([png], { type: 'image/png' }), 'clock.png');
-  const { data } = await request('/listings', { cookie: seller.cookie, body, status: 201 });
+  const { data } = await request('/listings', { cookie: owner.cookie, body, status: 201 });
   return data.id;
 }
 
@@ -127,11 +127,19 @@ async function history(user, before) {
   return (await request(path, user)).data;
 }
 
+async function dashboard(user, query = '') {
+  return (await request('/dashboard' + query, user)).data;
+}
+
 test('health, session lookup, guest access and invalid credentials', async () => {
   assert.equal((await request('/health')).data.database, 'connected');
   assert.equal((await request('/auth/me')).data.email, null);
   assert.equal((await request('/auth/me', seller)).data.email, seller.email);
   await request('/orders', { status: 401 });
+  await request('/dashboard', { status: 401 });
+  assert.deepEqual((await dashboard(seller)).stats, {
+    open: 0, active: 0, won: 0, sales: 0, salesCents: 0,
+  });
   await request('/auth/login', { body: { email: alice.email, password: 'wrong' }, status: 401 });
 });
 
@@ -156,6 +164,11 @@ test('REST bids update guests publicly and notify only the seller and affected b
   await bid(id, alice, 1100, key, 409);
   await bid(id, alice, 1100);
   await waitUntil(() => first.alerts.length >= 2 && owner.alerts.length >= 2, 'self raise');
+  const leading = await dashboard(alice, '?view=active');
+  assert.equal(leading.stats.active, 1);
+  assert.equal(leading.rows.length, 1);
+  assert.equal(leading.rows[0].status, 'Leading');
+  assert.equal(leading.rows[0].amountCents, 1100);
   await bid(id, bob, 1200);
   await waitUntil(() => first.alerts.length >= 3 && second.alerts.length &&
     owner.alerts.length >= 3 && guest.updates.length >= 3, 'outbid and public prices');
@@ -170,6 +183,13 @@ test('REST bids update guests publicly and notify only the seller and affected b
   const listing = (await request('/listings')).data.find(item => item._id === id);
   assert.equal(listing.highestBidCents, 1200);
   assert.equal(listing.bidCount, 3);
+  const outbid = await dashboard(alice, '?view=active');
+  assert.equal(outbid.rows[0].status, 'Outbid');
+  assert.equal(outbid.rows[0].highestBidCents, 1200);
+  const bids = await dashboard(alice, '?view=bids');
+  assert.deepEqual(bids.rows.map(row => row.amountCents), [1100, 1000]);
+  assert.equal((await dashboard(bob, '?view=active')).rows[0].status, 'Leading');
+  assert.deepEqual((await dashboard(alice)).rows, []);
 });
 
 test('logout revokes an open socket without affecting another session for the same account', async t => {
@@ -356,6 +376,16 @@ test('settlement closes bidding, announces each outcome and recovers missed resu
   const order = await orders.findOne({ listing: ids[0] });
   assert.equal(String(order.winningBid), winning.data.bidId);
   assert.equal(order.priceCents, 11000);
+  const wins = await dashboard(bob, '?view=wins');
+  assert.equal(wins.stats.won, 1);
+  assert.deepEqual(wins.rows.map(row => row.listingId), [sold]);
+  const closedListings = await dashboard(seller, '?filter=unsold');
+  assert.ok(closedListings.rows.some(row => row.listingId === unsold));
+  const sales = await dashboard(seller, '?view=sales');
+  const placed = await orders.find({ seller: order.seller }).toArray();
+  assert.equal(sales.stats.sales, placed.length);
+  assert.equal(sales.stats.salesCents, placed.reduce((sum, row) => sum + row.priceCents, 0));
+  assert.ok(sales.rows.some(row => row.listingId === sold && row.amountCents === 11000));
   for (const [user, expected] of [[seller, ['Sold', 'Unsold']], [alice, ['Outbid']], [bob, ['Won']]]) {
     const { data } = await request('/orders', user);
     assert.deepEqual(data.filter(row => [sold, unsold].includes(row.listing))
@@ -433,4 +463,71 @@ test('read-all covers older pages and leaves a newer bid unread', async () => {
   assert.equal(latest.items[0].readAt, null);
   assert.notEqual(latest.items[0].id, first.items[0].id);
   assert.ok((await history(user, latest.next)).items.every(n => n.readAt));
+});
+
+test('dashboard filters and pagination stay scoped, statistics include every page', async () => {
+  const ids = [];
+  for (let i = 0; i < 9; i++) ids.push(await publish('direct', undefined, viewer));
+  const auction = await publish('auction', 3600000, viewer);
+  await request('/listings/' + ids[0] + '/purchase', { cookie: alice.cookie, body: {}, status: 201 });
+  const first = await dashboard(viewer);
+  const second = await dashboard(viewer, '?view=listings&page=2');
+  assert.equal(first.rows.length, 8);
+  assert.equal(first.hasMore, true);
+  assert.equal(second.hasMore, false);
+  assert.deepEqual([...first.rows, ...second.rows].map(row => row.listingId), [...ids, auction].reverse());
+  assert.deepEqual(second.stats, { open: 9, active: 0, won: 0, sales: 1, salesCents: 1000 });
+  for (const [filter, expected] of [
+    ['live', [auction]], ['available', ids.slice(1).reverse()], ['sold', [ids[0]]], ['unsold', []],
+  ]) {
+    const page = await dashboard(viewer, '?filter=' + filter);
+    assert.deepEqual(page.rows.map(row => row.listingId), expected);
+    assert.deepEqual(page.stats, second.stats);
+  }
+  const purchases = await dashboard(alice, '?view=purchases');
+  assert.ok(purchases.rows.every(row => row.mode === 'direct'));
+  assert.equal(purchases.rows[0].listingId, ids[0]);
+  assert.ok(!(await dashboard(bob, '?view=purchases')).rows.some(row => row.listingId === ids[0]));
+});
+
+test('display names persist, password rotation revokes all sessions and live sockets', async t => {
+  const credentials = { email: viewer.email, password };
+  const second = await request('/auth/login', { body: credentials });
+  const firstTab = await connect(t, viewer);
+  const secondTab = await connect(t, second);
+  let profileChanged = false;
+  secondTab.socket.on('profile:changed', () => { profileChanged = true; });
+  const updated = await request('/dashboard/profile', {
+    cookie: viewer.cookie, body: { displayName: '  Morgan Lee  ' },
+  });
+  await waitUntil(() => profileChanged, 'profile change in another session');
+  assert.equal(updated.data.profile.displayName, 'Morgan Lee');
+  assert.equal((await dashboard(second)).profile.displayName, 'Morgan Lee');
+  const path = '/dashboard/password';
+  const newPassword = randomUUID();
+  const change = (currentPassword, next, status) => request(path, {
+    cookie: viewer.cookie, status, body: { currentPassword, newPassword: next },
+  });
+  await change('incorrect', newPassword, 403);
+  await change(password, password, 400);
+  let expired = 0;
+  for (const tab of [firstTab, secondTab]) tab.socket.on('account:expired', () => expired++);
+  assert.deepEqual((await change(password, newPassword, 200)).data, { signedOut: true });
+  await waitUntil(() => expired === 2 && !firstTab.socket.connected && !secondTab.socket.connected,
+    'both private sockets revoked');
+  await connect(t, second, 'Session expired. Sign in again.');
+  await request('/dashboard', { cookie: viewer.cookie, status: 401 });
+  await request('/orders', { cookie: second.cookie, status: 401 });
+  await request('/auth/login', { body: credentials, status: 401 });
+  const fresh = await request('/auth/login', { body: { email: viewer.email, password: newPassword } });
+  assert.equal((await dashboard(fresh)).profile.displayName, 'Morgan Lee');
+  await connect(t, fresh);
+  assert.equal((await dashboard(seller)).profile.email, seller.email);
+});
+
+test('the password attempt limit applies per account', async () => {
+  for (let i = 1; i <= 6; i++) {
+    await request('/dashboard/password', { cookie: alice.cookie, body: {}, status: i <= 5 ? 400 : 429 });
+  }
+  await request('/dashboard/password', { cookie: bob.cookie, body: {}, status: 400 });
 });

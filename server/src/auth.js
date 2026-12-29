@@ -3,9 +3,11 @@ import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import mongoose from 'mongoose';
 
-const User = mongoose.model('User', new mongoose.Schema({
+export const User = mongoose.model('User', new mongoose.Schema({
   email: { type: String, required: true, unique: true },
   passwordHash: { type: String, required: true },
+  displayName: { type: String, trim: true, maxlength: 50, default: '' },
+  sessionVersion: { type: Number, default: 0 },
 }, { timestamps: true }));
 
 export function initializeUsers() {
@@ -77,6 +79,7 @@ auth.post('/login', limitAccountAttempts, async (request, response) => {
   });
   request.session.userId = String(user.id);
   request.session.email = user.email;
+  request.session.sessionVersion = user.sessionVersion ?? 0;
   response.json({ email: user.email });
 });
 

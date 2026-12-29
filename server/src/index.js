@@ -6,7 +6,10 @@ import mongoose from 'mongoose';
 import { auth, initializeUsers } from './auth.js';
 import { sales, Order, startWorker } from './sales.js';
 import { listings, Listing } from './listings.js';
-
+import { createServer } from 'node:http';
+import { initializeSocket } from './socket.js';
+import { inbox } from './inbox.js';
+import { Notification } from './inboxStore.js';
 
 try {
   process.loadEnvFile(new URL('../.env', import.meta.url));
@@ -15,6 +18,7 @@ try {
 }
 
 const app = express();
+const server = createServer(app);
 const port = Number(process.env.PORT ?? 5000);
 const mongoUri = process.env.MONGODB_URI;
 
@@ -44,18 +48,19 @@ async function start() {
   await Bid.init();
 
   await Order.init();
+  await Notification.init();
 
-await Listing.collection.createIndex({
-  mode: 1,
-  status: 1,
-  endsAt: 1,
-});
+  await Listing.collection.createIndex({
+    mode: 1,
+    status: 1,
+    endsAt: 1,
+  });
 
-await Bid.collection.createIndex({
-  bidder: 1,
-  auction: 1,
-});
-  
+  await Bid.collection.createIndex({
+    bidder: 1,
+    auction: 1,
+  });
+
   app.use('/api', (request, response, next) => {
     if (request.method === 'POST' && request.get('origin') !== APP_ORIGIN) {
       return response.status(403).json({ message: 'Request origin is not allowed.' });
@@ -63,7 +68,7 @@ await Bid.collection.createIndex({
     next();
   });
 
-  app.use('/api', session({
+  const sessionMiddleware = session({
     name: 'auction.sid',
     secret: SESSION_SECRET,
     store: MongoStore.create({
@@ -78,11 +83,14 @@ await Bid.collection.createIndex({
       secure: NODE_ENV === 'production',
       maxAge: 7 * 24 * 60 * 60 * 1000,
     },
-  }));
+  });
+
+  app.use('/api', sessionMiddleware);
 
   app.use('/api/auth', auth);
   app.use('/api/listings', listings);
   app.use('/api/auctions', auctions);
+  app.use('/api/notifications', inbox);
   app.use('/api', sales);
 
   app.use((error, _request, response, next) => {
@@ -101,19 +109,15 @@ await Bid.collection.createIndex({
     response.status(500).json({ message: 'Something went wrong. Try again.' });
   });
 
-  app.listen(port, () => {
+  const io = initializeSocket(server, sessionMiddleware);
+  app.set('io', io);
 
-  console.log(
-    `API listening at http://localhost:${port}`
-  );
-
-  console.log(
-    'Auction background worker started.'
-  );
-
-  startWorker();
-
-});
+  server.listen(port, () => {
+    console.log(`API listening at http://localhost:${server.address().port}`);
+    console.log('Socket.IO server initialized.');
+    console.log('Auction background worker started.');
+    startWorker(io);
+  });
 }
 
 start().catch(async (error) => {

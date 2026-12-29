@@ -75,6 +75,7 @@ listings.get('/', async (request, response) => {
         mode: 1,
         priceCents: 1,
         endsAt: 1,
+        serverNow: { $cond: [{ $eq: ['$mode', 'auction'] }, '$$NOW', '$$REMOVE'] },
         highestBidCents: 1,
         bidCount: 1,
         status: 1,

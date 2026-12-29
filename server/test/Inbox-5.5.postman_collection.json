@@ -1,0 +1,308 @@
+{
+  "info": {
+    "name": "Live Auction • 5.5 Inbox (development)",
+    "description": "Use a development account with at least one notification. Log in using the existing Postman login request on localhost:5000 first. Running all requests marks all messages through the first returned ID as read.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "inboxBase",
+      "value": "http://localhost:5000"
+    },
+    {
+      "key": "inboxOrigin",
+      "value": "http://localhost:5173"
+    }
+  ],
+  "item": [
+    {
+      "name": "1 • Load a nonempty test inbox",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{inboxOrigin}}"
+          }
+        ],
+        "url": {
+          "raw": "{{inboxBase}}/api/notifications",
+          "host": [
+            "{{inboxBase}}"
+          ],
+          "path": [
+            "api",
+            "notifications"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.unset('inboxItem55');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) {",
+              "  const data = pm.response.json();",
+              "  pm.test('A test notification is available', () => pm.expect(data.items.length).to.be.above(0));",
+              "  pm.test('Unread count is nonnegative', () => pm.expect(data.unreadCount).to.be.at.least(0));",
+              "  if (data.items.length) pm.collectionVariables.set('inboxItem55',data.items[0].id);",
+              "",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 • Mark first message read",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{inboxOrigin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{inboxBase}}/api/notifications/{{inboxItem55}}/read",
+          "host": [
+            "{{inboxBase}}"
+          ],
+          "path": [
+            "api",
+            "notifications",
+            "{{inboxItem55}}",
+            "read"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"read\": true}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('inboxItem55')) {",
+              "  console.warn('Send request 1 first with an authenticated test account and a nonempty inbox.');",
+              "  pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) {",
+              "  const data = pm.response.json();",
+              "  pm.test('Correct message and state', () => {",
+              "    pm.expect(data.id).to.eql(pm.collectionVariables.get('inboxItem55'));",
+              "    pm.expect(data.read).to.eql(true);",
+              "  });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 • Mark it unread",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{inboxOrigin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{inboxBase}}/api/notifications/{{inboxItem55}}/read",
+          "host": [
+            "{{inboxBase}}"
+          ],
+          "path": [
+            "api",
+            "notifications",
+            "{{inboxItem55}}",
+            "read"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"read\": false}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('inboxItem55')) {",
+              "  console.warn('Send request 1 first with an authenticated test account and a nonempty inbox.');",
+              "  pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) {",
+              "  const data = pm.response.json();",
+              "  pm.test('Correct message and state', () => {",
+              "    pm.expect(data.id).to.eql(pm.collectionVariables.get('inboxItem55'));",
+              "    pm.expect(data.read).to.eql(false);",
+              "  });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 • Mark all through the initial message read",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{inboxOrigin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{inboxBase}}/api/notifications/read-all",
+          "host": [
+            "{{inboxBase}}"
+          ],
+          "path": [
+            "api",
+            "notifications",
+            "read-all"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"through\": \"{{inboxItem55}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('inboxItem55')) {",
+              "  console.warn('Send request 1 first with an authenticated test account and a nonempty inbox.');",
+              "  pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) {",
+              "  const data = pm.response.json();",
+              "  pm.test('Returns changed count', () => pm.expect(data.updated).to.be.at.least(0));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 • Verify the loaded range",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{inboxOrigin}}"
+          }
+        ],
+        "url": {
+          "raw": "{{inboxBase}}/api/notifications",
+          "host": [
+            "{{inboxBase}}"
+          ],
+          "path": [
+            "api",
+            "notifications"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) {",
+              "  const data = pm.response.json();",
+              "  const through = pm.collectionVariables.get('inboxItem55');",
+              "  pm.test('Loaded messages through the initial ID are read', () => {",
+              "    pm.expect(through).to.be.a('string');",
+              "    const checked = data.items.filter(n => n.id <= through);",
+              "    pm.expect(checked.length).to.be.above(0);",
+              "    checked.forEach(n => pm.expect(n.readAt).to.be.a('string'));",
+              "  });",
+              "}"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

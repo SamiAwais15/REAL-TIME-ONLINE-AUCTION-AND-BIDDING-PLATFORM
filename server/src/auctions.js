@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-
+import { bidAlerts, emitAlerts } from './notifications.js';
+import { saveAlerts } from './inboxStore.js';
 import { requireUser } from './auth.js';
 import { Listing } from './listings.js';
+import { auctionRoom } from './auctionRooms.js';
 
 // BID DATABASE SCHEMA
 
@@ -161,6 +163,14 @@ auctions.post('/:id/bids', requireUser, async (req, res) => {
         }];
       }
 
+      // Read the previous leader in the same transaction as the new bid.
+      const previousBid = item.highestBid
+        ? await Bid.findOne({ _id: item.highestBid, auction })
+          .select('bidder')
+          .session(session)
+          .lean()
+        : null;
+
       // Prepare new bid document
 
       const bid = new Bid({
@@ -201,15 +211,36 @@ auctions.post('/:id/bids', requireUser, async (req, res) => {
         }];
       }
 
-      // Save the bid history
-
       await bid.save({ session });
 
-      return [201, receipt(bid)];
+      // Keep public price information separate from private recipients.
+      const body = receipt(bid);
+      const update = {
+        auctionId: String(item._id),
+        highestBidCents: bid.amountCents,
+        bidCount: (item.bidCount ?? 0) + 1,
+      };
+      const alerts = bidAlerts(body, update, {
+        title: item.title,
+        seller: String(item.seller),
+        bidder: String(bidder),
+        previous: previousBid ? String(previousBid.bidder) : null,
+      });
+      await saveAlerts(alerts, session);
+      return [201, body, update, alerts];
     }
   );
 
-  // Send the response after the transaction completes
+  // Notify only after a new bid commits. A replay returns 200 and no events.
+  const [status, body, update, alerts] = result;
 
-  res.status(result[0]).json(result[1]);
+  if (status === 201) {
+    const io = req.app.get('io');
+    io.to(auctionRoom(update.auctionId)).emit('bid:updated', update);
+    emitAlerts(io, alerts).catch(error => {
+      console.error('Notification delivery failed:', error.message);
+    });
+  }
+
+  res.status(status).json(body);
 });

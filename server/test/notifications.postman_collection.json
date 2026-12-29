@@ -1,0 +1,77 @@
+{
+  "info": {
+    "name": "Chunk 5.3 live bid",
+    "description": "Run both requests in order with a test bidder. Set bidderEmail, bidderPassword, auctionId and amountCents in a local environment. Each run submits a new bid. Keep the seller and bidder panels open in separate browser profiles.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000" },
+    { "key": "appOrigin", "value": "http://localhost:5173" }
+  ],
+  "item": [
+    {
+      "name": "Log in as the bidder",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/auth/login",
+        "header": [
+          { "key": "Origin", "value": "{{appOrigin}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{loginBody}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('loginBody', JSON.stringify({ email: pm.variables.get('bidderEmail'), password: pm.variables.get('bidderPassword') }));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Login succeeded', () => pm.response.to.have.status(200));",
+              "pm.test('Session cookie set', () => pm.expect(pm.cookies.has('auction.sid')).to.be.true);",
+              "if (pm.response.code !== 200) pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Place a new bid",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/auctions/{{auctionId}}/bids",
+        "header": [
+          { "key": "Origin", "value": "{{appOrigin}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"amountCents\": {{amountCents}}, \"requestId\": \"{{$guid}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Bid created', () => pm.response.to.have.status(201));",
+              "pm.test('Receipt matches the amount', () => pm.expect(pm.response.json().amountCents).to.equal(Number(pm.variables.get('amountCents'))));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

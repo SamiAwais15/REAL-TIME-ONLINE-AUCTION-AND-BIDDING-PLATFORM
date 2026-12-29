@@ -1,18 +1,26 @@
-import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vite';
 
-// https://vite.dev/config/
+import react from '@vitejs/plugin-react';
+
 export default defineConfig({
-  devtools: {
-    // Remove this `apply` property to enable devtools for build as well
-    apply: 'serve',
-  },
-
-  server: {
-    proxy: {
-      '/api': 'http://127.0.0.1:5000',
-    },
-  },
 
   plugins: [react()],
+
+  server: {
+
+    proxy: {
+
+      '/api': {
+        target: 'http://127.0.0.1:5000',
+      },
+
+      '/socket.io': {
+        target: 'http://127.0.0.1:5000',
+        ws: true,
+      },
+
+    },
+
+  },
+
 });

@@ -1,0 +1,135 @@
+.notification-panel {
+  width: min(92%, 650px);
+  margin: 24px auto;
+  padding: 20px;
+  box-sizing: border-box;
+  background: #20232b;
+  border: 1px solid #383d49;
+  border-radius: 14px;
+  color: #f1f5f9;
+  text-align: left;
+}
+
+.notification-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.notification-header h2 {
+  color: inherit;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 20px;
+}
+
+.notification-count {
+  background: #2563eb;
+  color: white;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 13px;
+}
+
+.notification-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: #2a2e38;
+  border-left: 4px solid #64748b;
+}
+
+.notification-item.leading,
+.notification-item.auction-won,
+.notification-item.auction-sold {
+  border-left-color: #22c55e;
+}
+
+.notification-item.outbid,
+.notification-item.auction-lost {
+  border-left-color: #ef4444;
+}
+
+.notification-item.new-bid {
+  border-left-color: #3b82f6;
+}
+
+.notification-item.ending {
+  border-left-color: #f59e0b;
+}
+
+.notification-icon {
+  font-size: 24px;
+}
+
+.notification-content {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notification-content p {
+  margin: 0 0 5px;
+  font-size: 15px;
+  color: #f1f5f9;
+}
+
+.notification-content small {
+  color: #a5b4c9;
+  font-size: 12px;
+}
+
+.notification-dismiss {
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 22px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.notification-dismiss:hover {
+  color: #ef4444;
+}
+
+.notification-clear {
+  background: transparent;
+  border: 1px solid #596273;
+  border-radius: 6px;
+  color: #dbeafe;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.notification-clear:hover {
+  background: #374151;
+}
+
+.notification-empty {
+  color: #a5b4c9;
+  margin: 12px 0 0;
+}
+
+@media (max-width: 600px) {
+
+  .notification-panel {
+    padding: 14px;
+  }
+
+  .notification-header h2 {
+    font-size: 17px;
+  }
+
+  .notification-item {
+    padding: 10px;
+  }
+
+}

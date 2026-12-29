@@ -1,0 +1,358 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { after, before, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import mongoose from 'mongoose';
+import sharp from 'sharp';
+import { io } from 'socket.io-client';
+
+// Always use a new database on the local replica set, independent of .env.
+const database = 'auction_test_' + randomUUID().replaceAll('-', '');
+const uri = 'mongodb://127.0.0.1:27017/' + database;
+const origin = 'http://localhost:5173';
+const password = randomUUID();
+let server, base, seller, alice, bob, viewer;
+
+async function waitUntil(check, description, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (!await check()) {
+    if (Date.now() > deadline) assert.fail('Timed out waiting for ' + description);
+    await delay(30);
+  }
+}
+
+async function request(path, { cookie, body, status = 200 } = {}) {
+  const headers = { Origin: origin };
+  if (cookie) headers.Cookie = cookie;
+  if (body && !(body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(body);
+  }
+  const response = await fetch(base + '/api' + path, {
+    method: body ? 'POST' : 'GET', headers, body,
+  });
+  const data = await response.json();
+  assert.equal(response.status, status, path + ' ' + JSON.stringify(data));
+  return { data, cookie: response.headers.get('set-cookie')?.split(';')[0] };
+}
+
+async function account(name) {
+  const email = name + '@example.test';
+  const body = { email, password };
+  await request('/auth/register', { body, status: 201 });
+  const { cookie } = await request('/auth/login', { body });
+  assert.match(cookie, /^auction\.sid=/);
+  return { email, cookie };
+}
+
+before(async () => {
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+  const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+  assert.ok(hello.setName, 'Start a local MongoDB replica set for transaction tests.');
+  server = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url))], {
+    env: {
+      ...process.env, NODE_ENV: 'test', PORT: '0', APP_ORIGIN: origin,
+      MONGODB_URI: uri, SESSION_SECRET: randomUUID(),
+    },
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  server.stdout.on('data', chunk => {
+    const port = /API listening at http:\/\/localhost:(\d+)/.exec(chunk)?.[1];
+    if (port) base = 'http://127.0.0.1:' + port;
+  });
+  await waitUntil(() => base || server.exitCode !== null, 'API startup', 60000);
+  assert.ok(base, 'API exited during startup');
+  [seller, alice, bob, viewer] = await Promise.all(['seller', 'alice', 'bob', 'viewer'].map(account));
+});
+
+after(async () => {
+  if (server && server.exitCode === null) {
+    const stopped = once(server, 'exit');
+    server.kill();
+    await stopped;
+  }
+  try {
+    if (mongoose.connection.name === database) await mongoose.connection.dropDatabase();
+  } finally {
+    await mongoose.disconnect();
+  }
+});
+
+async function connect(t, user, expectedStatus = 'joined', auth = {}) {
+  const socket = io(base, {
+    extraHeaders: { Origin: origin, ...(user && { Cookie: user.cookie }) },
+    forceNew: true, reconnection: false, auth,
+  });
+  t.after(() => { socket.disconnect(); });
+  const alerts = [];
+  const updates = [];
+  const statuses = [];
+  socket.on('notification:new', note => alerts.push(note));
+  socket.on('bid:updated', bid => updates.push(bid));
+  socket.on('notification:status', code => statuses.push(code));
+  socket.on('connect_error', error => statuses.push(error.message));
+  await waitUntil(() => statuses.length, 'socket session status');
+  assert.equal(statuses[0], expectedStatus);
+  return { socket, alerts, updates, statuses };
+}
+
+async function publish(mode, duration = 3600000) {
+  const body = new FormData();
+  body.set('title', 'Desk clock');
+  body.set('description', 'Test listing');
+  body.set('price', '10.00');
+  body.set('mode', mode);
+  if (mode === 'auction') body.set('endsAt', new Date(Date.now() + duration).toISOString());
+  const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'blue' } }).png().toBuffer();
+  body.set('image', new Blob([png], { type: 'image/png' }), 'clock.png');
+  const { data } = await request('/listings', { cookie: seller.cookie, body, status: 201 });
+  return data.id;
+}
+
+function bid(id, user, amountCents, requestId = randomUUID(), status = 201) {
+  return request('/auctions/' + id + '/bids', {
+    cookie: user?.cookie, body: { amountCents, requestId }, status,
+  });
+}
+
+async function history(user, before) {
+  const path = '/notifications' + (before ? '?before=' + before : '');
+  return (await request(path, user)).data;
+}
+
+test('health, session lookup, guest access and invalid credentials', async () => {
+  assert.equal((await request('/health')).data.database, 'connected');
+  assert.equal((await request('/auth/me')).data.email, null);
+  assert.equal((await request('/auth/me', seller)).data.email, seller.email);
+  await request('/orders', { status: 401 });
+  await request('/auth/login', { body: { email: alice.email, password: 'wrong' }, status: 401 });
+});
+
+test('REST bids update guests publicly and notify only the seller and affected bidders', async t => {
+  const id = await publish('auction');
+  const owner = await connect(t, seller);
+  const first = await connect(t, alice, 'joined', { accountEmail: alice.email });
+  const second = await connect(t, bob);
+  const unrelated = await connect(t, viewer);
+  const stale = await connect(t, seller, 'account-mismatch', { accountEmail: alice.email });
+  const guest = await connect(t, null, 'guest');
+  const sync = await guest.socket.timeout(3000).emitWithAck('auctions:watch', [id]);
+  assert.equal(sync.auctions[0].bidCount, 0);
+
+  await bid(id, null, 1000, randomUUID(), 401);
+  await bid(id, seller, 1000, randomUUID(), 403);
+  await bid(id, alice, 900, randomUUID(), 409);
+  const key = randomUUID();
+  const accepted = await bid(id, alice, 1000, key);
+  await waitUntil(() => first.alerts.length && owner.alerts.length, 'first bid');
+  assert.deepEqual((await bid(id, alice, 1000, key, 200)).data, accepted.data);
+  await bid(id, alice, 1100, key, 409);
+  await bid(id, alice, 1100);
+  await waitUntil(() => first.alerts.length >= 2 && owner.alerts.length >= 2, 'self raise');
+  await bid(id, bob, 1200);
+  await waitUntil(() => first.alerts.length >= 3 && second.alerts.length &&
+    owner.alerts.length >= 3 && guest.updates.length >= 3, 'outbid and public prices');
+
+  assert.deepEqual(owner.alerts.map(n => n.type), ['new-bid', 'new-bid', 'new-bid']);
+  assert.deepEqual(first.alerts.map(n => n.type), ['leading', 'leading', 'outbid']);
+  assert.deepEqual(second.alerts.map(n => n.type), ['leading']);
+  assert.deepEqual([...guest.alerts, ...unrelated.alerts, ...stale.alerts], []);
+  assert.deepEqual(guest.updates, [1000, 1100, 1200].map((highestBidCents, i) => ({
+    auctionId: id, highestBidCents, bidCount: i + 1,
+  })));
+  const listing = (await request('/listings')).data.find(item => item._id === id);
+  assert.equal(listing.highestBidCents, 1200);
+  assert.equal(listing.bidCount, 3);
+});
+
+test('logout revokes an open socket without affecting another session for the same account', async t => {
+  const id = await publish('auction');
+  const session = await request('/auth/login', { body: { email: seller.email, password } });
+  const old = await connect(t, session);
+  const current = await connect(t, seller);
+  await request('/auth/logout', { cookie: session.cookie, body: {} });
+  assert.equal((await request('/auth/me', { cookie: session.cookie })).data.email, null);
+  await bid(id, alice, 1000);
+  await waitUntil(() => old.statuses.includes('missing-session') && current.alerts.length, 'session revocation');
+  assert.deepEqual(old.alerts, []);
+  assert.equal(current.alerts[0].type, 'new-bid');
+});
+
+test('fixed price purchases remain idempotent and visible in orders', async () => {
+  const id = await publish('direct');
+  const path = '/listings/' + id + '/purchase';
+  await request(path, { cookie: seller.cookie, body: {}, status: 409 });
+  const purchase = { cookie: bob.cookie, body: {} };
+  const created = await request(path, { ...purchase, status: 201 });
+  assert.deepEqual((await request(path, purchase)).data, created.data);
+  await request(path, { cookie: alice.cookie, body: {}, status: 409 });
+  const orders = (await request('/orders', bob)).data;
+  assert.equal(orders.find(row => row.listing === id).result, 'Purchased');
+});
+
+test('the worker sends one ending reminder per participant across two scans', async t => {
+  const owner = await connect(t, seller);
+  const bidder = await connect(t, alice);
+  const other = await connect(t, viewer);
+  const id = await publish('auction', 180000);
+  await bid(id, alice, 1000);
+  await bid(id, alice, 1100);
+  const endings = alerts => alerts.filter(n => n.auctionId === id && n.type === 'ending');
+  await waitUntil(() => endings(owner.alerts).length && endings(bidder.alerts).length, 'first worker scan', 15000);
+  // A second listing confirms the next scan completed even on a slow machine.
+  const next = await publish('auction', 180000);
+  await waitUntil(() => owner.alerts.some(n => n.auctionId === next && n.type === 'ending'),
+    'second worker scan', 15000);
+  assert.equal(endings(owner.alerts).length, 1);
+  assert.equal(endings(bidder.alerts).length, 1);
+  assert.deepEqual(other.alerts, []);
+  for (const user of [seller, alice]) {
+    assert.equal(endings((await history(user)).items).length, 1);
+  }
+});
+
+test('settlement closes bidding, announces each outcome and recovers missed results', async t => {
+  const [owner, first, second, guest, away, observer] = await Promise.all([
+    connect(t, seller), connect(t, alice), connect(t, bob), connect(t, null, 'guest'),
+    connect(t, bob), connect(t, viewer),
+  ]);
+  const sold = await publish('auction');
+  const unsold = await publish('auction');
+  const watch = client => client.socket.timeout(3000).emitWithAck('auctions:watch', [sold, unsold]);
+  const closed = [];
+  guest.socket.on('auction:closed', event => closed.push(event));
+  const initial = await watch(guest);
+  assert.equal(initial.auctions.length, 2);
+  for (const item of initial.auctions) {
+    assert.ok(Date.parse(item.endsAt) > Date.parse(item.serverNow));
+    assert.equal(item.biddingOpen, true);
+  }
+  await watch(away);
+  await bid(sold, alice, 10000);
+  await bid(sold, alice, 10100);
+  const key = randomUUID();
+  const winning = await bid(sold, bob, 11000, key);
+  await waitUntil(() => first.alerts.some(n => n.type === 'outbid'), 'outbid alert');
+  away.socket.disconnect();
+
+  // Advance the two test deadlines using the same clock as bid validation.
+  const ids = [sold, unsold].map(id => new mongoose.Types.ObjectId(id));
+  await mongoose.connection.db.collection('listings').updateMany(
+    { _id: { $in: ids } }, { $currentDate: { endsAt: true } }
+  );
+  await bid(sold, alice, 12000, randomUUID(), 409);
+  await bid(unsold, alice, 10000, randomUUID(), 409);
+  const results = client => client.alerts.filter(n => n.type.startsWith('auction-'));
+  await waitUntil(() => closed.length >= 2 && results(owner).length >= 2 &&
+    results(first).length && results(second).length, 'worker settlement', 15000);
+
+  away.socket.connect();
+  await waitUntil(() => away.statuses.length === 2, 'authenticated rejoin');
+  assert.equal(away.statuses[1], 'joined');
+  const recovered = await watch(away);
+  assert.equal((await bid(sold, bob, 11000, key, 200)).data.bidId, winning.data.bidId);
+  await bid(sold, alice, 12000, randomUUID(), 409);
+  assert.deepEqual(closed.find(row => row.auctionId === sold), {
+    auctionId: sold, status: 'sold', highestBidCents: 11000, bidCount: 3, biddingOpen: false,
+  });
+  assert.deepEqual(closed.find(row => row.auctionId === unsold), {
+    auctionId: unsold, status: 'unsold', highestBidCents: null, bidCount: 0, biddingOpen: false,
+  });
+  assert.equal(closed.length, 2);
+  assert.equal(recovered.auctions.length, 2);
+  for (const { serverNow, endsAt, ...item } of recovered.auctions) {
+    assert.ok(Date.parse(endsAt) <= Date.parse(serverNow));
+    assert.deepEqual(item, closed.find(event => event.auctionId === item.auctionId));
+  }
+  assert.deepEqual(results(owner).map(n => n.type).sort(), ['auction-sold', 'auction-unsold']);
+  assert.deepEqual(results(first).map(n => n.type), ['auction-lost']);
+  assert.deepEqual(results(second).map(n => n.type), ['auction-won']);
+  assert.deepEqual([...guest.alerts, ...observer.alerts, ...results(away)], []);
+  const orders = mongoose.connection.db.collection('orders');
+  assert.equal(await orders.countDocuments({ listing: ids[0] }), 1);
+  assert.equal(await orders.countDocuments({ listing: ids[1] }), 0);
+  const order = await orders.findOne({ listing: ids[0] });
+  assert.equal(String(order.winningBid), winning.data.bidId);
+  assert.equal(order.priceCents, 11000);
+  for (const [user, expected] of [[seller, ['Sold', 'Unsold']], [alice, ['Outbid']], [bob, ['Won']]]) {
+    const { data } = await request('/orders', user);
+    assert.deepEqual(data.filter(row => [sold, unsold].includes(row.listing))
+      .map(row => row.result).sort(), expected);
+  }
+  for (const [user, expected] of [
+    [seller, ['auction-sold', 'auction-unsold']], [alice, ['auction-lost']], [bob, ['auction-won']],
+  ]) {
+    const { items } = await history(user);
+    assert.deepEqual(items.filter(n => [sold, unsold].includes(n.auctionId) &&
+      n.type.startsWith('auction-')).map(n => n.type).sort(), expected);
+  }
+});
+
+test('offline outbid, replay, read controls and private history across sessions', async t => {
+  const user = await account('offline');
+  await request('/notifications', { status: 401 });
+  assert.deepEqual(await history(user), { items: [], unreadCount: 0, next: null });
+  const auction = await publish('auction');
+  const key = randomUUID();
+  await bid(auction, user, 1000, key);
+  await request('/auth/logout', { cookie: user.cookie, body: {} });
+  await bid(auction, alice, 1200);
+  await request('/notifications', { cookie: user.cookie, status: 401 });
+  const login = await request('/auth/login', { body: { email: user.email, password } });
+  const session = { cookie: login.cookie };
+  const page = await history(session);
+  assert.equal(page.unreadCount, 2);
+  assert.deepEqual(page.items.map(n => n.type), ['outbid', 'leading']);
+  assert.deepEqual(await history(session), page);
+
+  const id = page.items[0].id;
+  const path = '/notifications/' + id + '/read';
+  await request(path, { cookie: viewer.cookie, body: { read: true }, status: 404 });
+  await request('/notifications/read-all', { cookie: viewer.cookie, body: { through: id }, status: 404 });
+  assert.deepEqual((await history(viewer)).items, []);
+  assert.deepEqual(await history(session), page);
+
+  const tab = await connect(t, session);
+  let changes = 0;
+  tab.socket.on('inbox:changed', () => changes++);
+  await request(path, { ...session, body: { read: true } });
+  await waitUntil(() => changes === 1, 'read status sync');
+  assert.equal((await history(session)).unreadCount, 1);
+  await request(path, { ...session, body: { read: false } });
+  await waitUntil(() => changes === 2, 'unread status sync');
+  assert.deepEqual(await history(session), page);
+  await request('/notifications/read-all', { ...session, body: { through: id } });
+  const read = await history(session);
+  assert.equal(read.unreadCount, 0);
+  assert.ok(read.items.every(n => n.readAt));
+  await bid(auction, session, 1000, key, 200);
+  assert.deepEqual(await history(session), read);
+});
+
+test('read-all covers older pages and leaves a newer bid unread', async () => {
+  const user = await account('pages');
+  const auction = await publish('auction');
+  for (let i = 0; i < 21; i++) await bid(auction, user, 1000 + i * 100);
+  const first = await history(user);
+  assert.equal(first.items.length, 20);
+  assert.equal(first.unreadCount, 21);
+  const older = await history(user, first.next);
+  assert.equal(older.items.length, 1);
+  assert.equal(older.unreadCount, 21);
+  assert.equal(older.next, null);
+  assert.equal(new Set([...first.items, ...older.items].map(n => n.id)).size, 21);
+  await bid(auction, user, 3100);
+  const { data } = await request('/notifications/read-all', {
+    cookie: user.cookie, body: { through: first.items[0].id },
+  });
+  assert.equal(data.updated, 21);
+  const latest = await history(user);
+  assert.equal(latest.unreadCount, 1);
+  assert.equal(latest.items[0].readAt, null);
+  assert.notEqual(latest.items[0].id, first.items[0].id);
+  assert.ok((await history(user, latest.next)).items.every(n => n.readAt));
+});

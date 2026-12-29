@@ -1,0 +1,58 @@
+# Chunks 5.3–5.5 verification
+
+## Automated checks
+
+Run these from the repository root after installing dependencies in `server` and `client`.
+
+```sh
+npm --prefix server test
+npm --prefix client run lint
+npm --prefix client run build
+```
+
+The integration tests need a local MongoDB replica set on `127.0.0.1:27017`. They run on temporary databases with random names and remove them afterward. The API uses a free port. Allow about 35 seconds for account setup, two reminder scans and the closing scan. The concurrency test runs four competing scans and a repeat scan. It checks for one order on the sold auction and one closing event per listing.
+
+To check the inbox and result publisher without MongoDB, use `node --test server/test/inbox.test.mjs server/test/auctionResults.test.mjs`.
+
+## Verify the panel in a browser
+
+1. Start `npm --prefix server run dev` and `npm --prefix client run dev` in separate terminals. Open [the marketplace](http://localhost:5173). The browser URL must match `APP_ORIGIN` in `server/.env`.
+2. Use separate browser profiles for the seller and each bidder. Tabs in one profile share the session cookie. After login, look for **Private alerts connected**. A guest should see live prices without a notification panel.
+3. Publish an auction ending in about four minutes. Open the marketplace in the bidder profiles after publishing. Place a bid, raise it from the same account, then bid from a second account. The seller receives three new-bid alerts. The first bidder receives two leading alerts and one outbid alert. The second bidder receives one leading alert.
+4. The worker checks every ten seconds during the final five minutes. The seller and each participating bidder should receive one reminder. Refresh and verify that the reminder remains in each inbox.
+5. Open a second tab for the same bidder. Use **Mark read** and **Mark unread**. Both unread counters should change together. Signing out and back in should preserve history and read status.
+6. With over 20 notifications, use **Older**, **Newer** and **Latest**. The count covers every page. On the latest page, **Mark all as read** includes older pages and leaves later arrivals unread.
+
+## Check live auction results
+
+Publish two auctions starting at $100 with the same deadline a few minutes away. Open the marketplace after publishing. Have bidder A bid $100 and then $101 on **Vintage Watch**, followed by bidder B at $110. Leave **Antique Ring** without bids.
+
+The countdown uses the MongoDB clock supplied with the listings and room snapshots. At zero the bid form disappears. **Bidding closed. Confirming result…** can remain visible until the next worker scan, normally within ten seconds. A fresh late bid should return HTTP 409.
+
+| View | Expected result without refreshing |
+| --- | --- |
+| Marketplace, including guests | Sold · $110.00 · 3 bids for the watch and Ended without bids for the ring |
+| Seller | Two result alerts and Sold and Unsold entries in My Orders |
+| Bidder A | One final losing alert despite two bids and an Outbid entry |
+| Bidder B | One winning alert and a Won entry at $110 |
+| Uninvolved account | Public results only |
+
+To check recovery, sign bidder A out before B bids. Sign A back in after settlement. The inbox should include both the outbid message and the final result. Check that the same messages appear after refreshing.
+
+## Trigger a bid from Postman
+
+Import [the test collection](notifications.postman_collection.json). Set `bidderEmail`, `bidderPassword`, `auctionId`, and `amountCents` in a local Postman environment. Use a test account and auction. The collection submits a real bid on the selected server.
+
+Find the auction's `_id` in [the listings response](http://localhost:5000/api/listings). Enter an integer amount in cents. The first bid must meet the starting price, and subsequent bids must raise the price by at least 100 cents.
+
+Keep the browser panels open. Run both requests in order with Postman's cookie jar enabled. The collection sends the configured `Origin`, signs in, and reuses the session cookie. A new bid returns `201` and triggers the same notifications as the browser. Replaying an accepted request ID with the same amount returns `200` without another broadcast.
+
+## Verify inbox controls in Postman
+
+Use the same cookie jar and host after signing in to a test account with notifications. Import the [inbox collection](Inbox-5.5.postman_collection.json). The first request reads the latest page. Running all five requests changes the account's read status across all pages through the newest ID from that first response.
+
+## If Vite reports a connection error
+
+Check [the API directly](http://127.0.0.1:5000/api/health) and [through Vite](http://localhost:5173/api/health). If the direct check fails, inspect the first error or restart in the server terminal. The development server uses `node --watch`, so saving backend source files can temporarily interrupt connections. When the API returns, open pages reconnect and resubscribe to prices.
+
+MongoDB stores notifications by recipient and event ID. The worker can safely repeat a reminder scan after restart. The client reloads history on sign-in, reconnection and return to the tab.

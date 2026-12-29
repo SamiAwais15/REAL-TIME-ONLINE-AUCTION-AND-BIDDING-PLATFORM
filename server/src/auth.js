@@ -75,7 +75,7 @@ auth.post('/login', limitAccountAttempts, async (request, response) => {
   await new Promise((resolve, reject) => {
     request.session.regenerate(error => error ? reject(error) : resolve());
   });
-  request.session.userId = user.id;
+  request.session.userId = String(user.id);
   request.session.email = user.email;
   response.json({ email: user.email });
 });

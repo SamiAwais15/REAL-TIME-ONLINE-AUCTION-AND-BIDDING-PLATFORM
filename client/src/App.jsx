@@ -1,4 +1,9 @@
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
+import { LiveNotifications } from './LiveNotifications.jsx';
+import { useLiveListings, withDeadlines } from './useLiveListings.js';
+import { AuctionStatus } from './AuctionStatus.jsx';
+import { useOrderResults } from './useOrderResults.js';
+import { useAuctionConnection } from './useAuctionConnection.js';
 
 const currency = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -7,11 +12,19 @@ const currency = new Intl.NumberFormat('en-US', {
 
 async function api(path, options) {
   const response = await fetch(`/api${path}`, options);
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('The API is unavailable. Check that the server is running.');
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.message ?? 'Request failed.');
   return data;
 }
 
+
+async function fetchListings() {
+  const started = performance.now();
+  return withDeadlines(await api('/listings'), started);
+}
 
 function BidForm({ item, email, setItems }) {
   const [busy, setBusy] = useState(false);
@@ -76,7 +89,7 @@ function BidForm({ item, email, setItems }) {
     // Refresh marketplace prices after every attempt
 
     try {
-      setItems(await api('/listings'));
+      setItems(await fetchListings());
 
     } catch {
       setMessage(previous =>
@@ -92,7 +105,7 @@ function BidForm({ item, email, setItems }) {
     <div className="bid-section">
 
       <p>
-        Total bids: {item.bidCount ?? 0}
+        Bids received {item.bidCount ?? 0}
       </p>
 
       {item.highestBidCents != null && (
@@ -104,19 +117,12 @@ function BidForm({ item, email, setItems }) {
         </p>
       )}
 
-      {!item.biddingOpen ? (
-        <p>Auction closed</p>
-
+      {item.isOwner ? (
+        <p>Your listing</p>
       ) : email ? (
         <form onSubmit={submit}>
-
-          <p>
-            Minimum bid:{' '}
-            {currency.format(minimum / 100)}
-          </p>
-
           <label>
-            Your bid (USD){' '}
+            Bid (minimum {currency.format(minimum / 100)}){' '}
 
             <input
               name="amount"
@@ -152,18 +158,7 @@ function BidForm({ item, email, setItems }) {
 }
 
 function MyOrders() {
-
-  const [rows, setRows] = useState(null);
-
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-
-    api('/orders')
-      .then(setRows)
-      .catch(err => setError(err.message));
-
-  }, []);
+  const { rows, error } = useOrderResults();
 
   return (
     <section className="order-history">
@@ -230,23 +225,52 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [registering, setRegistering] = useState(false);
   const [mode, setMode] = useState('auction');
-  const [items, setItems] = useState([]);
+  const [items, setItems] = useLiveListings();
   const [message, setMessage] = useState('');
   const [loadingError, setLoadingError] = useState('');
   const [buying, setBuying] = useState(null);
+  const [lastOrder, setLastOrder] = useState('');
+  const accountChannel = useRef(null);
+  const [sessionCheck, setSessionCheck] = useState(0);
+  const refreshAccount = useCallback(() => setSessionCheck(value => value + 1), []);
+  const { isConnected, privateStatus } = useAuctionConnection(ready, email, refreshAccount);
 
-const [lastOrder, setLastOrder] = useState('');
+  // Tabs in the same browser profile share the session cookie. Re-read the
+  // server's account on a change without storing or broadcasting credentials.
+  useEffect(() => {
+    if (!window.BroadcastChannel) return;
+    const channel = new BroadcastChannel('auction-session');
+    accountChannel.current = channel;
+    channel.onmessage = refreshAccount;
+    return () => {
+      channel.close();
+      accountChannel.current = null;
+    };
+  }, [refreshAccount]);
 
   useEffect(() => {
+    let active = true;
     api('/auth/me')
-      .then(account => setEmail(account.email))
-      .catch(error => setMessage(error.message))
-      .finally(() => setReady(true));
+      .then(account => { if (active) setEmail(account.email); })
+      .catch(error => { if (active) setMessage(error.message); })
+      .finally(() => { if (active) setReady(true); });
 
-    api('/listings')
-      .then(setItems)
-      .catch(error => setLoadingError(error.message));
-  }, []);
+    return () => { active = false; };
+  }, [sessionCheck]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    fetchListings()
+      .then(items => {
+        if (!active) return;
+        setItems(items);
+        setLoadingError('');
+      })
+      .catch(error => { if (active) setLoadingError(error.message); });
+
+    return () => { active = false; };
+  }, [ready, email, setItems]);
 
   async function submitAccount(event) {
     event.preventDefault();
@@ -266,6 +290,7 @@ const [lastOrder, setLastOrder] = useState('');
         setMessage('Account created. Sign in to publish a listing.');
       } else {
         setEmail(account.email);
+        accountChannel.current?.postMessage('changed');
       }
     } catch (error) {
       setMessage(error.message);
@@ -276,6 +301,7 @@ const [lastOrder, setLastOrder] = useState('');
     try {
       await api('/auth/logout', { method: 'POST' });
       setEmail(null);
+      accountChannel.current?.postMessage('changed');
       setMessage('Signed out.');
     } catch (error) {
       setMessage(error.message);
@@ -302,7 +328,7 @@ const [lastOrder, setLastOrder] = useState('');
     }
 
     try {
-      setItems(await api('/listings'));
+      setItems(await fetchListings());
       setLoadingError('');
     } catch {
       setLoadingError('Could not refresh the marketplace. Reload the page.');
@@ -366,6 +392,15 @@ const [lastOrder, setLastOrder] = useState('');
     <main>
       <h1>Live Auction Platform</h1>
       <p role="status">{message}</p>
+      <p role="status" style={{ color: isConnected ? '#16803c' : '#d33737', fontWeight: 'bold' }}>
+        {isConnected ? '● Live connection established' : '● Connecting to live server...'}
+      </p>
+      {email && (
+        <>
+          <p role="status">{privateStatus}</p>
+          <LiveNotifications key={email} email={email} />
+        </>
+      )}
 
       {ready && (email ? (
         <section>
@@ -428,9 +463,7 @@ const [lastOrder, setLastOrder] = useState('');
         </section>
       ))}
         
-        {email && (
-  <MyOrders key={email + lastOrder} />
-)}
+      {email && <MyOrders key={email + lastOrder} />}
 
      <section>
 
@@ -476,15 +509,9 @@ const [lastOrder, setLastOrder] = useState('');
 
       {/* Product status */}
 
-      {item.status === 'sold' && (
+      {item.mode === 'direct' && item.status === 'sold' && (
         <p>
           <strong>Sold</strong>
-        </p>
-      )}
-
-      {item.status === 'unsold' && (
-        <p>
-          <strong>Auction ended without bids</strong>
         </p>
       )}
 
@@ -518,16 +545,10 @@ const [lastOrder, setLastOrder] = useState('');
         )
       }
 
-      {/* Existing bidding functionality */}
-
       {item.mode === 'auction' && (
-
-        <BidForm
-          item={item}
-          email={email}
-          setItems={setItems}
-        />
-
+        <AuctionStatus item={item}>
+          <BidForm key={email} item={item} email={email} setItems={setItems} />
+        </AuctionStatus>
       )}
 
       <hr />

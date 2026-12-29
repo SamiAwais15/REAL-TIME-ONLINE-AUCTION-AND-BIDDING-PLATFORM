@@ -1,5 +1,8 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
+import { notifyUser } from './notifications.js';
+import { publishAuctionResult, resultAlerts } from './auctionResults.js';
+import { saveAlerts } from './inboxStore.js';
 
 import { requireUser } from './auth.js';
 import { Listing } from './listings.js';
@@ -102,64 +105,42 @@ const due = {
 };
 
 async function closeAuction(listing) {
+  return mongoose.connection.transaction(async session => {
+    const top = await Bid.findOne({ auction: listing })
+      .sort({ amountCents: -1 }).session(session).lean();
 
-  await mongoose.connection.transaction(
-    async session => {
-
-      // Find an auction that is still awaiting closure
-
-      const item = await Listing.findOne({
-        _id: listing,
-        ...due,
-      }).session(session);
-
-      if (!item) {
-        return;
-      }
-
-      // Retrieve the highest accepted bid
-
-      const top = await Bid.findOne({
-        auction: listing,
-      })
-        .sort({ amountCents: -1 })
-        .session(session);
-
-      // Store winning bid information
-
-      if (top) {
-        item.highestBid = top._id;
-        item.highestBidCents = top.amountCents;
-      }
-
-      // Determine final status
-
-      item.status = top ? 'sold' : 'unsold';
-
-      item.closedAt = new Date();
-
-      // Update listing
-
-      await item.save({
-        session,
-        validateModifiedOnly: true,
-      });
-
-      // Create an order when a winning bid exists
-
-      if (top) {
-        await createOrder(
-          item,
-          top.bidder,
-          top.amountCents,
-          session
-        );
-      }
-    }
-  );
+    // Only the transaction that changes an active listing may create an
+    // order or return a result. A competing scan retries against the new status.
+    const item = await Listing.findOneAndUpdate(
+      { _id: listing, ...due },
+      {
+        $set: {
+          status: top ? 'sold' : 'unsold',
+          highestBid: top?._id ?? null,
+          highestBidCents: top?.amountCents ?? null,
+        },
+        $currentDate: { closedAt: true },
+      },
+      { session, returnDocument: 'after' }
+    );
+    if (!item) return null;
+    if (top) await createOrder(item, top.bidder, top.amountCents, session);
+    const result = {
+      auctionId: String(item._id),
+      status: item.status,
+      highestBidCents: item.highestBidCents,
+      bidCount: item.bidCount ?? 0,
+      seller: String(item.seller),
+      winner: top ? String(top.bidder) : null,
+      title: item.title,
+    };
+    const alerts = await resultAlerts(result, session);
+    await saveAlerts(alerts, session);
+    return { ...result, alerts };
+  });
 }
 
-export async function closeDueAuctions() {
+export async function closeDueAuctions(io) {
 
   const cursor = Listing.find(due)
     .select('_id')
@@ -167,27 +148,138 @@ export async function closeDueAuctions() {
     .cursor();
 
   for await (const item of cursor) {
-
+    let result;
     try {
-
-      await closeAuction(item._id);
-
+      result = await closeAuction(item._id);
     } catch (error) {
-
-      console.error(
-        'Could not close auction:',
-        item._id,
-        error.message
-      );
+      console.error('Could not close auction:', item._id, error.message);
+      continue;
+    }
+    // Socket events must never run inside a retryable transaction.
+    if (!result || !io) continue;
+    try {
+      await publishAuctionResult(io, result);
+    } catch (error) {
+      console.error('Auction closed but broadcast failed:', item._id, error.message);
     }
   }
 }
 
-export async function startWorker() {
+const reminded = new Set();
+
+async function sendReminders(io) {
+
+  const soon = await Listing.find({
+
+    mode: 'auction',
+
+    status: 'active',
+
+    $expr: {
+
+      $and: [
+
+        {
+          $gt: ['$endsAt', '$$NOW'],
+        },
+
+        {
+          $lte: [
+            '$endsAt',
+            {
+              $add: ['$$NOW', 300000],
+            },
+          ],
+        },
+
+      ],
+
+    },
+
+  })
+    .select('seller title endsAt')
+    .lean();
+
+  const active = new Set();
+
+  for (const item of soon) {
+
+    // Identify participating bidders
+
+    const bidders = await Bid.distinct(
+      'bidder',
+      {
+        auction: item._id,
+      }
+    );
+
+    // Include the seller and remove duplicates
+
+    const users = new Set(
+      [item.seller, ...bidders].map(String)
+    );
+
+    for (const user of users) {
+
+      const id =
+        'ending:' +
+        item._id +
+        ':' +
+        item.endsAt.getTime();
+
+      const key = id + ':' + user;
+
+      active.add(key);
+
+      if (reminded.has(key)) {
+        continue;
+      }
+
+      const delivered = await notifyUser(
+
+        io,
+
+        user,
+
+        {
+          id,
+
+          type: 'ending',
+
+          auctionId: String(item._id),
+
+          message:
+            'Ending in 5 minutes or less · ' +
+            item.title,
+        }
+
+      );
+
+      if (delivered) {
+        reminded.add(key);
+      }
+
+    }
+
+  }
+
+  // Remove records for auctions outside the reminder window
+
+  for (const key of reminded) {
+
+    if (!active.has(key)) {
+      reminded.delete(key);
+    }
+
+  }
+
+}
+
+export async function startWorker(io) {
 
   try {
 
-    await closeDueAuctions();
+    await closeDueAuctions(io);
 
   } catch (error) {
 
@@ -196,11 +288,29 @@ export async function startWorker() {
       error.message
     );
 
+  }
+
+  try {
+
+    await sendReminders(io);
+
+  } catch (error) {
+
+    console.error(
+      'Auction reminder failed:',
+      error.message
+    );
+
   } finally {
 
-    setTimeout(startWorker, 10000);
+    setTimeout(() => {
+
+      startWorker(io);
+
+    }, 10000);
 
   }
+
 }
 
 sales.post(

@@ -54,6 +54,14 @@ body {
   margin: 0;
 }
 
+.product-card [role="timer"],
+.auction-result {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text-h);
+  margin-block: 0.5rem;
+}
+
 #root {
   width: 1126px;
   max-width: 100%;

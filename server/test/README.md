@@ -10,7 +10,7 @@ npm --prefix client run lint
 npm --prefix client run build
 ```
 
-The integration tests need a local MongoDB replica set on `127.0.0.1:27017`. They run on temporary databases with random names and remove them afterward. The API uses a free port. Allow about 35 seconds for account setup, two reminder scans and the closing scan. The concurrency test runs four competing scans and a repeat scan. It checks for one order on the sold auction and one closing event per listing.
+The integration tests need a local MongoDB replica set on `127.0.0.1:27854`. They run on temporary databases with random names and remove them afterward. The API uses a free port. Allow one to two minutes for account setup, two reminder scans and the closing scan. The concurrency test runs four competing scans and a repeat scan. It checks for one order on the sold auction and one closing event per listing.
 
 To check all four modules without MongoDB, use `node --test server/test/dashboard.test.mjs server/test/marketplace.test.mjs server/test/inbox.test.mjs server/test/auctionResults.test.mjs`.
 

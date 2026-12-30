@@ -6,13 +6,14 @@ import { after, before, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
+import { testUri } from '../testUri.js';
 import sharp from 'sharp';
 import { io } from 'socket.io-client';
 import { markSold, mergeListings, startMarketSync } from '../../client/src/marketplaceSync.mjs';
 
 // Always use a new database on the local replica set, independent of .env.
 const database = 'auction_test_' + randomUUID().replaceAll('-', '');
-const uri = 'mongodb://127.0.0.1:27017/' + database;
+const uri = testUri(database);
 const origin = 'http://localhost:5173';
 const password = randomUUID();
 let approver, server, base, seller, alice, bob, viewer;
@@ -44,9 +45,9 @@ async function account(name) {
   const email = name + '@example.test';
   const body = { email, password };
   // Reuse a test password hash for secondary fixtures to stay inside the login rate limit.
-  if (name === 'offline' || name === 'pages') {
+  if (['offline', 'pages', 'viewer'].includes(name)) {
     const users = mongoose.connection.db.collection('users');
-    const { passwordHash } = await users.findOne({ email: seller.email });
+    const { passwordHash } = await users.findOne({ email: approver.email });
     await users.insertOne({ email, passwordHash });
   } else {
     await request('/auth/register', { body, status: 201 });
@@ -153,6 +154,18 @@ test('health, session lookup, guest access and invalid credentials', async () =>
     open: 0, active: 0, won: 0, sales: 0, salesCents: 0,
   });
   await request('/auth/login', { body: { email: alice.email, password: 'wrong' }, status: 401 });
+});
+
+test('duplicate registration is rejected', async () => {
+  await request('/auth/register', { body: { email: alice.email, password }, status: 409 });
+});
+
+test('a write from an unapproved browser origin is refused', async () => {
+  const response = await fetch(base + '/api/auth/logout', {
+    method: 'POST', headers: { Origin: 'https://other.example.test', Cookie: alice.cookie },
+  });
+  assert.equal(response.status, 403);
+  assert.equal((await request('/auth/me', alice)).data.email, alice.email);
 });
 
 test('REST bids update guests publicly and notify only the seller and affected bidders', async t => {
@@ -542,6 +555,26 @@ test('the password attempt limit applies per account', async () => {
     await request('/dashboard/password', { cookie: alice.cookie, body: {}, status: i <= 5 ? 400 : 429 });
   }
   await request('/dashboard/password', { cookie: bob.cookie, body: {}, status: 400 });
+});
+
+test('equal simultaneous bids commit once and invalid amounts leave the price unchanged', async () => {
+  const id = await publish('auction');
+  for (const amount of [0, -1, 1000.5, '1000']) await bid(id, alice, amount, randomUUID(), 400);
+  const statuses = await Promise.all([alice, bob].map(async user => {
+    const response = await fetch(base + '/api/auctions/' + id + '/bids', {
+      method: 'POST', headers: { Origin: origin, Cookie: user.cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amountCents: 1000, requestId: randomUUID() }),
+    });
+    await response.text();
+    return response.status;
+  }));
+  assert.deepEqual(statuses.sort(), [201, 409]);
+  const item = (await request('/listings')).data.find(row => row._id === id);
+  assert.equal(item.bidCount, 1);
+  assert.equal(item.highestBidCents, 1000);
+  assert.equal(await mongoose.connection.db.collection('bids').countDocuments({
+    auction: new mongoose.Types.ObjectId(id),
+  }), 1);
 });
 
 test('moderation protects roles, hides and restores safely, and preserves bids', async () => {

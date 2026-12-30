@@ -58,6 +58,9 @@ async function start() {
     endsAt: 1,
   });
 
+  // Support the newest 50 public listings in deterministic order.
+  await Listing.collection.createIndex({ status: 1, createdAt: -1, _id: -1 });
+
   await Bid.collection.createIndex({
     bidder: 1,
     auction: 1,

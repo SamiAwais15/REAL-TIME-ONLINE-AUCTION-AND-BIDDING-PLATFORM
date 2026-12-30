@@ -1,4 +1,7 @@
 {
+  "scripts": {
+    "test": "npm --prefix server test"
+  },
   "dependencies": {
     "mongodb": "^7.10.1"
   }

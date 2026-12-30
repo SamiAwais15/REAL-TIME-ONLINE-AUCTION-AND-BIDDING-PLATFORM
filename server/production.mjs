@@ -50,6 +50,7 @@ async function start() {
   if (embedded) {
     db = run('mongod', ['--bind_ip','127.0.0.1','--port','27017','--dbpath',path,
       '--replSet','lotline','--oplogSize','50','--wiredTigerCacheSizeGB','0.25',
+      '--setParameter','indexBuildMinAvailableDiskSpaceMB=64',
       '--setParameter','diagnosticDataCollectionEnabled=false','--quiet'], { PATH: process.env.PATH });
     const base = 'mongodb://127.0.0.1:27017/lotline';
     const client = new mongoose.mongo.MongoClient(base + '?directConnection=true', { serverSelectionTimeoutMS: 45000 });
@@ -71,6 +72,7 @@ async function start() {
       await client.close();
     }
     process.env.MONGODB_URI = base + '?replicaSet=lotline&directConnection=true';
+    process.env.LOTLINE_VOLUME = path;
   }
   web = run(process.execPath, ['src/index.js'], process.env);
 }

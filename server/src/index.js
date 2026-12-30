@@ -2,6 +2,7 @@ import { moderation } from './moderation.js';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { accessSync } from 'node:fs';
+import { statfs } from 'node:fs/promises';
 import { rateLimit } from 'express-rate-limit';
 import { auctions, Bid } from './auctions.js';
 import session from 'express-session';
@@ -68,6 +69,16 @@ async function start() {
     app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
     app.post('/api/listings', rateLimit({ windowMs: 3600000, limit: 25,
       message: { message: 'Upload limit reached. Try again later.' } }));
+    if (process.env.LOTLINE_VOLUME) {
+      // Leave space for existing auction settlements, sessions and notification writes.
+      app.post('/api/listings', async (_req, res, next) => {
+        const { bavail, bsize } = await statfs(process.env.LOTLINE_VOLUME);
+        if (bavail * bsize < 100 * 1024 * 1024) {
+          return res.status(503).json({ message: 'Listing storage is low. Contact the administrator.' });
+        }
+        next();
+      });
+    }
   }
 
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });

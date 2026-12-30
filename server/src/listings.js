@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import multer from 'multer';
 import sharp from 'sharp';
 import { requireUser } from './auth.js';
-import { announceListing } from './marketplace.js';
+export const publicStates = ['active', 'available', 'sold', 'unsold'];
 
 export const Listing = mongoose.model('Listing', new mongoose.Schema({
   seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -16,7 +16,7 @@ export const Listing = mongoose.model('Listing', new mongoose.Schema({
 
   status: {
   type: String,
-  enum: ['active', 'available', 'sold', 'unsold'],
+  enum: ['active', 'available', 'sold', 'unsold', 'hidden', 'pending', 'rejected'],
   required: true,
 },
 
@@ -42,6 +42,13 @@ closedAt: {
 
   endsAt: Date,
 
+  reviewVersion: { type: Number, default: 0 },
+  reports: { type: [{ by: String, reason: String, at: Date }], select: false, default: undefined },
+  decisions: {
+    type: [{ by: String, note: String, action: String, at: Date, reports: [mongoose.Schema.Types.Mixed] }],
+    select: false, default: undefined,
+  },
+
   image: { type: Buffer, required: true, select: false },
 
 },
@@ -58,6 +65,7 @@ export const listings = Router();
 listings.get('/', async (request, response) => {
 
   const items = await Listing.aggregate([
+    { $match: { status: { $in: publicStates } } },
     {
       $sort: {
         createdAt: -1,
@@ -104,14 +112,23 @@ listings.get('/', async (request, response) => {
   response.json(items);
 });
 
+listings.get('/mine', requireUser, async (req, res) => {
+  const rows = await Listing.find({ seller: req.session.userId })
+    .select('title status +decisions').sort({ createdAt: -1 }).limit(50).lean();
+  res.set('Cache-Control', 'private, no-store').json(rows.map(row => ({
+    id: row._id, title: row.title, status: row.status,
+    reason: row.status === 'rejected' ? row.decisions?.at(-1)?.note : undefined,
+  })));
+});
+
 listings.get('/:id/image', async (request, response) => {
   if (!mongoose.isObjectIdOrHexString(request.params.id)) {
     return response.status(404).end();
   }
 
-  const listing = await Listing.findById(request.params.id).select('+image');
+  const listing = await Listing.findOne({ _id: request.params.id, status: { $in: publicStates } }).select('+image');
   if (!listing) return response.status(404).end();
-  response.type('image/webp').send(listing.image);
+  response.set('Cache-Control', 'no-store').type('image/webp').send(listing.image);
 });
 
 listings.post('/', requireUser, upload.single('image'), async (request, response) => {
@@ -160,12 +177,12 @@ listings.post('/', requireUser, upload.single('image'), async (request, response
     title,
     description,
     mode,
-    status: mode === 'auction' ? 'active' : 'available',
+    status: 'pending',
     priceCents,
     endsAt,
     image,
   });
 
-  announceListing(request.app.get('io'), 'created', listing._id);
+
   response.status(201).json({ id: listing.id });
 });

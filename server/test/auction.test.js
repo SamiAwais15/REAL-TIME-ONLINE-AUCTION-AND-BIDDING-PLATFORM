@@ -15,7 +15,7 @@ const database = 'auction_test_' + randomUUID().replaceAll('-', '');
 const uri = 'mongodb://127.0.0.1:27017/' + database;
 const origin = 'http://localhost:5173';
 const password = randomUUID();
-let server, base, seller, alice, bob, viewer;
+let approver, server, base, seller, alice, bob, viewer;
 
 async function waitUntil(check, description, timeout = 5000) {
   const deadline = Date.now() + timeout;
@@ -43,7 +43,14 @@ async function request(path, { cookie, body, status = 200 } = {}) {
 async function account(name) {
   const email = name + '@example.test';
   const body = { email, password };
-  await request('/auth/register', { body, status: 201 });
+  // Reuse a test password hash for secondary fixtures to stay inside the login rate limit.
+  if (name === 'offline' || name === 'pages') {
+    const users = mongoose.connection.db.collection('users');
+    const { passwordHash } = await users.findOne({ email: seller.email });
+    await users.insertOne({ email, passwordHash });
+  } else {
+    await request('/auth/register', { body, status: 201 });
+  }
   const { cookie } = await request('/auth/login', { body });
   assert.match(cookie, /^auction\.sid=/);
   return { email, cookie };
@@ -67,6 +74,8 @@ before(async () => {
   });
   await waitUntil(() => base || server.exitCode !== null, 'API startup', 60000);
   assert.ok(base, 'API exited during startup');
+  approver = await account('approver');
+  await mongoose.connection.db.collection('users').updateOne({ email: approver.email }, { $set: { admin: true } });
   [seller, alice, bob, viewer] = await Promise.all(['seller', 'alice', 'bob', 'viewer'].map(account));
 });
 
@@ -103,7 +112,7 @@ async function connect(t, user, expectedStatus = 'joined', auth = {}) {
   return { socket, alerts, updates, statuses, market };
 }
 
-async function publish(mode, duration = 3600000, owner = seller) {
+async function publish(mode, duration = 3600000, owner = seller, approve = true) {
   const body = new FormData();
   body.set('title', 'Desk clock');
   body.set('description', 'Test listing');
@@ -113,6 +122,9 @@ async function publish(mode, duration = 3600000, owner = seller) {
   const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'blue' } }).png().toBuffer();
   body.set('image', new Blob([png], { type: 'image/png' }), 'clock.png');
   const { data } = await request('/listings', { cookie: owner.cookie, body, status: 201 });
+  if (approve) await request('/moderation/' + data.id + '/decision', {
+    ...approver, body: { action: 'approve', version: 0, note: 'Test listing approved' },
+  });
   return data.id;
 }
 
@@ -530,4 +542,79 @@ test('the password attempt limit applies per account', async () => {
     await request('/dashboard/password', { cookie: alice.cookie, body: {}, status: i <= 5 ? 400 : 429 });
   }
   await request('/dashboard/password', { cookie: bob.cookie, body: {}, status: 400 });
+});
+
+test('moderation protects roles, hides and restores safely, and preserves bids', async () => {
+  const admin = approver;
+  const users = mongoose.connection.db.collection('users');
+  await users.updateOne({email: admin.email}, {$set:{admin:true}});
+  const queue = '/moderation?view=pending';
+  await request(queue, {status:401});
+  await request(queue, {...alice, status:403});
+  const report = (id, user, status = 201) => request('/moderation/' + id + '/report',
+    {...user, body:{reason:'Incorrect description'}, status});
+  const decide = (id, version, action, status = 200, user = admin) =>
+    request('/moderation/' + id + '/decision', {...user, body:{action, version, note:'Checked content'}, status});
+  const id = await publish('direct');
+  await report(id, seller, 409);
+  await report(id, alice);
+  await report(id, alice, 409);
+  await decide(id, 2, 'hide', 403, alice);
+  await report(id, bob);
+  await decide(id, 2, 'hide', 409);
+  const pending = (await request(queue, admin)).data.items.find(row => row._id === id);
+  assert.equal(pending.reports.length, 2);
+  const publicItem = async () => (await request('/listings')).data.find(row => row._id === id);
+  assert.equal((await publicItem()).reports, undefined);
+  await decide(id, 3, 'hide');
+  assert.equal(await publicItem(), undefined);
+  assert.equal((await fetch(base + '/api/listings/' + id + '/image')).status, 404);
+  await request('/listings/' + id + '/purchase', {...bob, body:{}, status:409});
+  await decide(id, 4, 'restore');
+  assert.equal((await publicItem()).status, 'available');
+  const history = (await request('/moderation?view=history', admin)).data.items.find(row => row._id === id);
+  assert.deepEqual(history.decisions.map(d => d.action), ['approve','hide','restore']);
+  assert.equal(history.decisions[1].reports.length, 2);
+  const auction = await publish('auction');
+  await report(auction, alice);
+  await decide(auction, 2, 'hide');
+  await bid(auction, bob, 1000, randomUUID(), 409);
+  await decide(auction, 3, 'restore');
+  await report(auction, alice);
+  await bid(auction, bob, 1000);
+  await decide(auction, 5, 'hide', 409);
+  await decide(auction, 5, 'dismiss');
+  await users.updateOne({email: admin.email}, {$set:{admin:false}});
+  await request(queue, {...admin, status:403});
+  await users.updateOne({email: admin.email}, {$set:{admin:true}});
+});
+
+test('admin-only stats and review, private submissions and account suspension', async () => {
+  const id = await publish('direct', 3600000, seller, false);
+  assert.ok(!(await request('/listings')).data.some(item => item._id === id));
+  assert.equal((await fetch(base + '/api/listings/' + id + '/image')).status, 404);
+  const stats = (await request('/moderation/stats', approver)).data;
+  assert.ok(stats.approvals >= 1);
+  await request('/moderation/stats', { ...alice, status: 403 });
+  const queue = (await request('/moderation?view=approvals', approver)).data;
+  assert.ok(queue.items.some(item => item._id === id && item.seller.email === seller.email));
+  const decision = { action: 'reject', note: 'Add a clear photo', version: 0 };
+  await request('/moderation/' + id + '/decision', { ...seller, body: decision, status: 403 });
+  await request('/moderation/' + id + '/decision', { ...approver, body: decision });
+  const mine = (await request('/listings/mine', seller)).data;
+  assert.equal(mine.find(i => i.id === id).reason, decision.note);
+  const user = bob;
+  const rows = (await request('/moderation/users?q=bob', approver)).data.items;
+  assert.equal(rows.length, 1);
+  assert.ok(!('passwordHash' in rows[0]));
+  const path = '/moderation/users/' + rows[0]._id;
+  const body = { action: 'suspend', version: 0, note: 'Test' };
+  await request(path, { ...alice, body, status: 403 });
+  await request(path, { ...approver, body });
+  await request('/listings/mine', { ...user, status: 401 });
+  await request('/auth/login', { body: { email: user.email, password }, status: 403 });
+  await request(path, { ...approver, body: { ...body, action: 'reinstate', version: 1 } });
+  await request('/auth/login', { body: { email: user.email, password } });
+  const admin = (await request('/moderation/users?q=approver', approver)).data.items[0];
+  await request('/moderation/users/' + admin._id, { ...approver, body, status: 409 });
 });

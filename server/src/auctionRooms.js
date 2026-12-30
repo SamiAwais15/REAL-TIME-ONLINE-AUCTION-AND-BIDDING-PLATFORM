@@ -49,7 +49,7 @@ export function registerAuctionRooms(socket) {
       // Read after joining so a bid placed during the join is included here
       // or delivered as a live event. Send only public listing fields.
       const auctions = await Listing.aggregate([
-        { $match: { _id: { $in: allowed.map(item => item._id) }, mode: 'auction' } },
+        { $match: { _id: { $in: allowed.map(item => item._id) }, mode: 'auction', status: { $ne: 'hidden' } } },
         { $project: {
           _id: 0,
           auctionId: '$_id',

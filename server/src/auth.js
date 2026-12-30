@@ -5,10 +5,18 @@ import mongoose from 'mongoose';
 
 export const User = mongoose.model('User', new mongoose.Schema({
   email: { type: String, required: true, unique: true },
+  suspended: { type: Boolean, default: false },
+  accessVersion: { type: Number, default: 0 },
+  accessLog: { type: [{ by: String, action: String, at: Date, note: String }], select: false },
+  admin: { type: Boolean, default: false },
   passwordHash: { type: String, required: true },
   displayName: { type: String, trim: true, maxlength: 50, default: '' },
   sessionVersion: { type: Number, default: 0 },
 }, { timestamps: true }));
+
+export async function isAdmin(id) {
+  return Boolean(id && await User.exists({ _id: id, admin: true, suspended: { $ne: true } }));
+}
 
 export function initializeUsers() {
   return User.init();
@@ -74,17 +82,18 @@ auth.post('/login', limitAccountAttempts, async (request, response) => {
     return response.status(401).json({ message: 'Invalid email or password.' });
   }
 
+  if (user.suspended) return response.status(403).json({ message: 'This account is suspended. Contact the administrator.' });
   await new Promise((resolve, reject) => {
     request.session.regenerate(error => error ? reject(error) : resolve());
   });
   request.session.userId = String(user.id);
   request.session.email = user.email;
   request.session.sessionVersion = user.sessionVersion ?? 0;
-  response.json({ email: user.email });
+  response.json({ email: user.email, admin: user.admin === true });
 });
 
 auth.get('/me', (request, response) => {
-  response.json({ email: request.session.email ?? null });
+  response.json({ email: request.session.email ?? null, admin: request.dashboardAccount?.admin === true });
 });
 
 auth.post('/logout', async (request, response) => {

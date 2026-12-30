@@ -1,3 +1,4 @@
+import { moderation } from './moderation.js';
 import express from 'express';
 import { auctions, Bid } from './auctions.js';
 import session from 'express-session';
@@ -92,6 +93,7 @@ async function start() {
   await installDashboard(app, io);
 
   app.use('/api/auth', auth);
+  app.use('/api/moderation', moderation);
   app.use('/api/listings', listings);
   app.use('/api/auctions', auctions);
   app.use('/api/notifications', inbox);

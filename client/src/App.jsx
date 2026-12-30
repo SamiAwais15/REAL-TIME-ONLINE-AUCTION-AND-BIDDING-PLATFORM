@@ -1,6 +1,8 @@
+import { Dashboard, Submissions } from './Dashboard.jsx';
+import { ReportListing } from './Moderation.jsx';
 import { useCallback, useEffect, useState, useRef } from 'react';
-import { LiveNotifications } from './LiveNotifications.jsx';
 import { AccountDashboard } from './AccountDashboard.jsx';
+import { LiveNotifications } from './LiveNotifications.jsx';
 import { useLiveListings } from './useLiveListings.js';
 import { markSold } from './marketplaceSync.mjs';
 import { AuctionStatus } from './AuctionStatus.jsx';
@@ -207,6 +209,7 @@ function MyOrders({ email }) {
 
 export default function App() {
 
+  const [admin, setAdmin] = useState(false);
   const [email, setEmail] = useState(null);
   const [ready, setReady] = useState(false);
   const [accountNotice, setAccountNotice] = useState('');
@@ -234,6 +237,7 @@ export default function App() {
       .then(account => {
         if (!active) return;
         setAccountNotice('');
+        setAdmin(account.admin === true);
         setEmail(account.email);
       })
       .catch(error => { if (active) setAccountNotice(error.message); })
@@ -242,18 +246,21 @@ export default function App() {
     return () => { active = false; };
   }, [sessionCheck]);
 
-  function changeAccount(nextEmail) {
+  function changeAccount(nextEmail, nextAdmin = false) {
+    setAdmin(nextAdmin);
     setAccountNotice(nextEmail ? '' : 'Signed out.');
     setEmail(nextEmail);
     accountChannel.current?.postMessage('changed');
   }
 
   // Discard the previous account's cards, forms and pending UI updates together.
-  return <Marketplace key={email} email={email} ready={ready} changeAccount={changeAccount}
+  return <Marketplace admin={admin} key={email} email={email} ready={ready} changeAccount={changeAccount}
     accountNotice={accountNotice} isConnected={isConnected} privateStatus={privateStatus} />;
 }
 
-function Marketplace({ email, ready, changeAccount, accountNotice, isConnected, privateStatus }) {
+function Marketplace({ admin, email, ready, changeAccount, accountNotice, isConnected, privateStatus }) {
+  const [dashboard, setDashboard] = useState(true);
+  const [submitted, setSubmitted] = useState(0);
   const [registering, setRegistering] = useState(false);
   const [mode, setMode] = useState('auction');
   const [items, setItems, refreshListings, marketplaceError] = useLiveListings(ready, email);
@@ -276,9 +283,9 @@ function Marketplace({ email, ready, changeAccount, accountNotice, isConnected, 
 
       if (registering) {
         setRegistering(false);
-        setMessage('Account created. Sign in to publish a listing.');
+        setMessage('Account created. Sign in to submit a listing.');
       } else {
-        changeAccount(account.email);
+        changeAccount(account.email, account.admin);
       }
     } catch (error) {
       setMessage(error.message);
@@ -308,7 +315,8 @@ function Marketplace({ email, ready, changeAccount, accountNotice, isConnected, 
       refreshListings();
       form.reset();
       setMode('auction');
-      setMessage('Listing published.');
+      setSubmitted(n => n + 1);
+      setMessage('Submitted for admin approval.');
     } catch (error) {
       setMessage(error.message);
     }
@@ -333,6 +341,8 @@ function Marketplace({ email, ready, changeAccount, accountNotice, isConnected, 
     }
   }
 
+  if (email && admin && dashboard) return <Dashboard api={api} email={email} exit={() => setDashboard(false)} signOut={signOut} notice={message} />;
+
   return (
     <main>
       <h1>Live Auction Platform</h1>
@@ -353,7 +363,9 @@ function Marketplace({ email, ready, changeAccount, accountNotice, isConnected, 
           <AccountDashboard key={'dashboard-' + email} email={email} />
           <button onClick={signOut}>Sign out</button>
 
-          <h2>Publish a listing</h2>
+          {admin && <button onClick={() => setDashboard(true)}>Admin dashboard</button>}
+          <Submissions api={api} key={submitted} />
+          <h2>Submit a listing</h2>
           <form onSubmit={publish}>
             <p><label>Title <input name="title" maxLength={100} required /></label></p>
             <p><label>Description <textarea name="description" maxLength={1000} required /></label></p>
@@ -381,7 +393,7 @@ function Marketplace({ email, ready, changeAccount, accountNotice, isConnected, 
                 <input name="image" type="file" accept="image/jpeg,image/png,image/webp" required />
               </label>
             </p>
-            <button type="submit">Publish listing</button>
+            <button type="submit">Submit for approval</button>
           </form>
         </section>
       ) : (
@@ -439,6 +451,7 @@ function Marketplace({ email, ready, changeAccount, accountNotice, isConnected, 
       />
 
       <p>{item.description}</p>
+      {email && !item.isOwner && <ReportListing api={api} id={item._id} />}
 
       <p>
         {item.mode === 'auction'

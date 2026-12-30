@@ -1,6 +1,6 @@
 // This is a public feed. Never include session-specific fields, order data or documents.
 export function announceListing(io, kind, listingId) {
-  if (!['created', 'sold'].includes(kind)) throw new Error('Unsupported marketplace change');
+  if (!['created', 'sold', 'visibility'].includes(kind)) throw new Error('Unsupported marketplace change');
   try {
     io.emit('marketplace:changed', { kind, listingId: String(listingId) });
   } catch (error) {

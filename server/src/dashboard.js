@@ -18,14 +18,14 @@ export function validPassword(value) {
   return typeof value === 'string' && value.length >= 12 && Buffer.byteLength(value) <= 72;
 }
 export function sessionMatches(account, session) {
-  return !!account && account.email === session.email &&
+  return !!account && !account.suspended && account.email === session.email &&
     (account.sessionVersion ?? 0) === (session.sessionVersion ?? 0);
 }
 
 async function accountFor(session) {
   if (!session?.userId) return null;
   const user = await User.findById(session.userId)
-    .select('email displayName createdAt sessionVersion').lean();
+    .select('email displayName createdAt sessionVersion suspended admin').lean();
   return sessionMatches(user, session) ? user : null;
 }
 

@@ -27,7 +27,7 @@ async function request(email, path, { body, signal } = {}) {
 }
 
 // Mount with key={email} so an account change also clears the previous page.
-export function LiveNotifications({ email }) {
+export function LiveNotifications({ email, onUnread }) {
   const [cursors, setCursors] = useState([]);
   const before = cursors.at(-1) ?? '';
   const [page, setPage] = useState(null);
@@ -71,6 +71,7 @@ export function LiveNotifications({ email }) {
     request(email, before ? '?before=' + before : '', { signal }).then(result => {
       if (signal.aborted) return;
       setPage({ ...result, before, email });
+      onUnread(result.unreadCount);
       setError('');
     }).catch(err => {
       if (signal.aborted) return;
@@ -78,7 +79,7 @@ export function LiveNotifications({ email }) {
       setError(err.message);
     });
     return () => controller.abort();
-  }, [email, before, revision]);
+  }, [email, before, revision, onUnread]);
 
   async function change(path, body) {
     setSaving(true);

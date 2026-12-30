@@ -1,10 +1,13 @@
 import { moderation } from './moderation.js';
 import express from 'express';
+import { fileURLToPath } from 'node:url';
+import { accessSync } from 'node:fs';
+import { rateLimit } from 'express-rate-limit';
 import { auctions, Bid } from './auctions.js';
 import session from 'express-session';
 import MongoStore from 'connect-mongo';
 import mongoose from 'mongoose';
-import { auth, initializeUsers } from './auth.js';
+import { auth, initializeUsers, User } from './auth.js';
 import { sales, Order, startWorker } from './sales.js';
 import { listings, Listing } from './listings.js';
 import { createServer } from 'node:http';
@@ -24,6 +27,18 @@ const server = createServer(app);
 const port = Number(process.env.PORT ?? 5000);
 const mongoUri = process.env.MONGODB_URI;
 
+app.disable('x-powered-by');
+if (process.env.TRUST_PROXY_HOPS === '1') app.set('trust proxy', 1);
+app.use((_req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Referrer-Policy', 'same-origin');
+  res.set('X-Frame-Options', 'DENY');
+  if (process.env.NODE_ENV === 'production') {
+    res.set('Strict-Transport-Security', 'max-age=31536000');
+    res.set('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://" + new URL(process.env.APP_ORIGIN).host + "; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
+  }
+  next();
+});
 app.use(express.json({ limit: '32kb' }));
 
 app.get('/api/health', async (_request, response) => {
@@ -42,10 +57,34 @@ async function start() {
   if (!mongoUri || !APP_ORIGIN || !SESSION_SECRET) {
     throw new Error('Set MONGODB_URI, APP_ORIGIN, and SESSION_SECRET in server/.env');
   }
+  if (NODE_ENV === 'production') {
+    if (!APP_ORIGIN.startsWith('https://') || new URL(APP_ORIGIN).origin !== APP_ORIGIN || SESSION_SECRET.length < 32) {
+      throw new Error('Production needs an exact HTTPS origin and a strong session secret.');
+    }
+    const root = fileURLToPath(new URL('../../client/dist/', import.meta.url));
+    accessSync(root + 'index.html');
+    app.use('/assets', express.static(root + 'assets', { immutable: true, maxAge: '1y' }));
+    app.use(express.static(root, { index: 'index.html', dotfiles: 'deny' }));
+    app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
+    app.post('/api/listings', rateLimit({ windowMs: 3600000, limit: 25,
+      message: { message: 'Upload limit reached. Try again later.' } }));
+  }
 
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
 
   await initializeUsers();
+  // Only provision a new owner. Never promote an existing public registration
+  // or replace a changed password on restart.
+  const { BOOTSTRAP_EMAIL, BOOTSTRAP_HASH } = process.env;
+  if (BOOTSTRAP_EMAIL && BOOTSTRAP_HASH) {
+    const email = BOOTSTRAP_EMAIL.trim().toLowerCase();
+    const passwordHash = Buffer.from(BOOTSTRAP_HASH, 'base64').toString();
+    if (!/^\$2[aby]\$12\$[./A-Za-z0-9]{53}$/.test(passwordHash)) throw new Error('Invalid initial account configuration.');
+    const owner = await User.findOneAndUpdate({ email }, {
+      $setOnInsert: { email, passwordHash, admin: true, displayName: 'Lotline' },
+    }, { upsert: true, returnDocument: 'after' });
+    if (!owner.admin) throw new Error('The initial account name is already in use.');
+  }
 
   await Bid.init();
 

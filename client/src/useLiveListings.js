@@ -25,6 +25,7 @@ async function loadListings(signal) {
 }
 
 export function useLiveListings(ready = true, email = null) {
+  const [loaded, setLoaded] = useState(false);
   const [items, update] = useState([]);
   const [marketplaceError, setError] = useState('');
   const sync = useRef(null);
@@ -37,7 +38,7 @@ export function useLiveListings(ready = true, email = null) {
   useEffect(() => {
     if (!ready) return;
     const controller = startMarketSync({
-      socket, load: loadListings, onRows: setItems, onError: setError,
+      socket, load: loadListings, onRows: rows => { setItems(rows); setLoaded(true); }, onError: setError,
       onSold: id => update(previous => markSold(previous, id)),
     });
     sync.current = controller;
@@ -124,5 +125,5 @@ export function useLiveListings(ready = true, email = null) {
     };
   }, [selection]);
 
-  return [items, setItems, refreshListings, marketplaceError];
+  return [items, setItems, refreshListings, marketplaceError, loaded];
 }

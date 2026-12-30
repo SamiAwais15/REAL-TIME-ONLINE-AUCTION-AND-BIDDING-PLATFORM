@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { socket } from './socket.js';
 import './dashboard.css';
@@ -257,12 +258,13 @@ export function AccountDashboard({ email }) {
     };
   }, []);
   return <>
-    <button className="ad-open" type="button" aria-haspopup="dialog" onClick={() => {
+    <button className="ad-open" type="button" aria-haspopup="dialog" onClick={event => {
+      event.currentTarget.closest('[popover]')?.hidePopover();
       setOpen(true);
       dialog.current.showModal();
     }}><Icon name="menu" />My dashboard</button>
-    <dialog className="account-dash" aria-labelledby="ad-heading" ref={dialog} onClose={() => setOpen(false)}>
+    {createPortal(<dialog className="account-dash" aria-labelledby="ad-heading" ref={dialog} onClose={() => setOpen(false)}>
       {open && <Panel email={email} close={() => dialog.current.close()} expire={expire} />}
-    </dialog>
+    </dialog>, document.body)}
   </>;
 }

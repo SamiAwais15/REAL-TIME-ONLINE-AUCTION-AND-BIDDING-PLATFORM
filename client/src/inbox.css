@@ -1,18 +1,18 @@
 .auction-inbox {
-  --accent: #136653;
+  --accent: #174739;
   --surface: #fff;
-  --tint: #edf9f4;
-  --edge: #d7e3df;
-  --muted: #52645f;
+  --tint: #f6f3eb;
+  --edge: #deddd6;
+  --muted: #606962;
   box-sizing: border-box;
   margin: 1.25rem auto;
   width: min(100%, 42rem);
-  color: #192e28;
+  color: #182c26;
   background: var(--surface);
   border: 1px solid var(--edge);
-  border-radius: 14px;
+  border-radius: 5px;
   text-align: left;
-  font: 1rem/1.5 system-ui, sans-serif;
+  font: 1rem/1.5 var(--sans);
   overflow: hidden;
 }
 .auction-inbox :is(header, footer, li) {
@@ -33,17 +33,7 @@
 .auction-inbox time { display: inline-block; font-size: .83rem; color: var(--muted); }
 .auction-inbox p { margin: .15rem 0 0; }
 .auction-inbox > p { padding: 0 1rem 1rem; color: var(--muted); }
-.auction-inbox button { color: var(--accent); border: 1px solid var(--edge); background: var(--surface); border-radius: 8px; padding: .48rem .7rem; cursor: pointer; font: 600 .88rem/1.35 system-ui, sans-serif; }
+.auction-inbox button { color: var(--accent); border: 1px solid var(--edge); background: var(--surface); border-radius: 5px; padding: .48rem .7rem; cursor: pointer; font: 600 .88rem/1.35 var(--sans); }
 .auction-inbox button:disabled { opacity: .56; cursor: default; }
 .auction-inbox button:enabled:hover { border-color: var(--accent); }
 .auction-inbox footer { justify-content: center; }
-@media (prefers-color-scheme: dark) {
-  .auction-inbox {
-    --surface: #192423;
-    --accent: #8ee4c4;
-    --edge: #39504b;
-    --tint: #203831;
-    --muted: #b6c9c3;
-    color: #eef8f5;
-  }
-}

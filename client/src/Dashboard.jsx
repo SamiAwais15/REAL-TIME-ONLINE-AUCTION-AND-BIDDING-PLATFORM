@@ -241,7 +241,7 @@ export function Dashboard({ api, email, exit, signOut, notice }) {
   }
   return <main className="admin">
     <aside>
-      <div className="brand"><b>LA</b> Live Auction</div>
+      <div className="brand"><b>L</b> Lotline</div>
       <nav aria-label="Administration">{Object.entries(pages).map(([key, name]) =>
         <button key={key} aria-current={view === key ? 'page' : undefined} onClick={() => go(key)}>{name}</button>
       )}</nav>

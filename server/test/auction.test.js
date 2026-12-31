@@ -275,6 +275,62 @@ test('listing creation and sale are public, receipts are private and retries are
   assert.equal((await request('/listings')).data.find(row => row._id === id).status, 'sold');
 });
 
+const sellerPhone = '+12025550122';
+const buyerPhone = '03001234567';
+function share(id, user, phone, status = 200) {
+  return request('/notifications/deals/' + id + '/contact', {
+    cookie: user?.cookie, body: { phone }, status,
+  });
+}
+
+async function verifyExchange(id, mode) {
+  for (const [user, party, phone] of [
+    [seller, mode === 'auction' ? 'winner' : 'buyer', buyerPhone], [bob, 'seller', sellerPhone],
+  ]) {
+    const notes = (await history(user)).items.filter(n => (n.listingId ?? n.auctionId) === id);
+    const ready = notes.filter(n => n.type === 'contacts-ready');
+    assert.equal(ready.length, 1);
+    assert.equal(ready[0].readAt, null);
+    assert.deepEqual(ready[0].contact, { party, phone });
+    assert.equal(JSON.stringify(notes).includes(user === seller ? sellerPhone : buyerPhone), false);
+    const orders = (await request('/orders', user)).data;
+    assert.equal(orders.find(row => row.listing === id).contactsExchanged, true);
+    assert.doesNotMatch(JSON.stringify(orders), /12025550122|03001234567/);
+  }
+  for (const user of [alice, viewer]) {
+    const notes = (await history(user)).items.filter(n => (n.listingId ?? n.auctionId) === id);
+    assert.ok(notes.every(n => !n.contact && n.type !== 'contacts-ready'));
+  }
+  assert.doesNotMatch(JSON.stringify((await request('/listings')).data), /12025550122|03001234567/);
+}
+
+test('direct sale exchanges private numbers only after both submit and sends one alert each', async t => {
+  const id = await publish('direct');
+  await share(id, seller, sellerPhone, 404);
+  await request('/listings/' + id + '/purchase', { ...bob, body: {}, status: 201 });
+  const owner = await connect(t, seller);
+  const buyer = await connect(t, bob);
+  const other = await connect(t, viewer);
+  await share(id, null, buyerPhone, 401);
+  await share(id, viewer, buyerPhone, 404);
+  for (const bad of ['123', 'abc1234567', '1234567890123456', '00000000', 123456789]) {
+    await share(id, bob, bad, 400);
+  }
+  assert.deepEqual((await share(id, bob, '0300 1234567')).data, { completed: false });
+  const receipt = async user => (await history(user)).items.find(n => n.listingId === id);
+  assert.deepEqual((await receipt(seller)).contact, { party: 'buyer', submitted: false, ready: true });
+  assert.deepEqual((await receipt(bob)).contact, { party: 'seller', submitted: true, ready: false });
+  assert.deepEqual((await share(id, seller, '+1 (202) 555-0122')).data, { completed: true });
+  await share(id, bob, '03009999999');
+  await verifyExchange(id, 'direct');
+  await waitUntil(() => owner.alerts.length && buyer.alerts.length, 'contact notifications');
+  for (const client of [owner, buyer]) {
+    assert.deepEqual(client.alerts.map(n => n.type), ['contacts-ready']);
+    assert.doesNotMatch(JSON.stringify(client.alerts), /12025550122|03001234567/);
+  }
+  assert.deepEqual(other.alerts, []);
+});
+
 test('competing buyers create one order, one public sale and two receipts', async t => {
   const guest = await connect(t, null, 'guest');
   const id = await publish('direct');
@@ -423,6 +479,16 @@ test('settlement closes bidding, announces each outcome and recovers missed resu
     assert.deepEqual(items.filter(n => [sold, unsold].includes(n.auctionId) &&
       n.type.startsWith('auction-')).map(n => n.type).sort(), expected);
   }
+
+  // A losing bidder and an unsold auction cannot start an exchange.
+  await share(sold, alice, buyerPhone, 404);
+  await share(unsold, seller, sellerPhone, 404);
+  await Promise.all([share(sold, seller, sellerPhone), share(sold, bob, buyerPhone)]);
+  await share(sold, seller, sellerPhone);
+  await verifyExchange(sold, 'auction');
+  await waitUntil(() => away.alerts.some(n => n.type === 'contacts-ready'), 'winner contact alert');
+  assert.equal(first.alerts.some(n => n.type === 'contacts-ready'), false);
+  assert.deepEqual([...guest.alerts, ...observer.alerts], []);
 });
 
 test('offline outbid, replay, read controls and private history across sessions', async t => {

@@ -3,6 +3,7 @@ import { socket } from './socket.js';
 import './inbox.css';
 
 const labels = {
+  'contacts-ready': 'Contacts exchanged',
   'direct-purchased': 'Purchased', 'direct-sold': 'Sold',
   'new-bid': 'New bid', leading: 'Leading', outbid: 'Outbid', ending: 'Ending soon',
   'auction-sold': 'Sold', 'auction-unsold': 'Unsold',
@@ -22,8 +23,52 @@ async function request(email, path, { body, signal } = {}) {
   if (response.status === 401 || response.status === 409) {
     throw new Error('Session changed. Refresh and sign in again.');
   }
+  if (response.status === 400 || response.status === 404) {
+    throw new Error((await response.json()).message);
+  }
   if (!response.ok) throw new Error('Inbox request failed (HTTP ' + response.status + ').');
   return response.json();
+}
+
+function DealContact({ note, saving, change }) {
+  const [editing, setEditing] = useState(false);
+  const { party, submitted, ready, phone } = note.contact;
+  if (phone) return (
+    <p className="deal-contact">
+      {party === 'seller' ? 'Seller' : party === 'winner' ? 'Winner' : 'Buyer'}’s phone{' '}
+      <a href={'tel:' + phone}>{phone}</a>
+    </p>
+  );
+
+  if (submitted && !editing) return (
+    <div className="deal-contact" role="status">
+      Number saved. Waiting for the {party}.{' '}
+      <button type="button" onClick={() => setEditing(true)}>Change number</button>
+    </div>
+  );
+
+  async function submit(event) {
+    event.preventDefault();
+    const phone = new FormData(event.currentTarget).get('phone');
+    if (await change('/deals/' + (note.auctionId ?? note.listingId) + '/contact', { phone })) {
+      setEditing(false);
+    }
+  }
+
+  return (
+    <form className="deal-contact" onSubmit={submit}>
+      <label>
+        Your phone number
+        <input type="tel" name="phone" autoComplete="tel" required maxLength={32}
+          placeholder="+1 202 555 0123" />
+      </label>
+      <p>{ready && <>The {party} has added their number. </>}
+        Only you and the {party} will see each other’s numbers once you both submit for this order.
+      </p>
+      <button type="submit" disabled={saving}>{submitted ? 'Update number' : 'Share my number'}</button>
+      {editing && <button type="button" disabled={saving} onClick={() => setEditing(false)}>Cancel</button>}
+    </form>
+  );
 }
 
 // Mount with key={email} so an account change also clears the previous page.
@@ -86,6 +131,7 @@ export function LiveNotifications({ email, onUnread }) {
     setWriteError('');
     try {
       await request(email, path, { body });
+      return true;
     } catch (err) {
       setWriteError(err.message);
     } finally {
@@ -118,6 +164,7 @@ export function LiveNotifications({ email, onUnread }) {
               <strong>{labels[note.type] ?? 'Auction update'}</strong>
               <time dateTime={note.createdAt}>{new Date(note.createdAt).toLocaleString()}</time>
               <p>{note.message}</p>
+              {note.contact && <DealContact note={note} saving={saving} change={change} />}
             </div>
             <button type="button" disabled={saving} onClick={() =>
               change('/' + note.id + '/read', { read: !note.readAt })}>

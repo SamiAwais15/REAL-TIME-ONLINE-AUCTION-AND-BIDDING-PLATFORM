@@ -46,6 +46,9 @@ function MyOrders({ email }) {
           <h3>{row.title}</h3>
           <p>
             Result: <strong>{row.result}</strong>
+            {row.orderId && (row.contactsExchanged
+              ? ' · Contacts exchanged in Notifications'
+              : ' · Exchange phone numbers in Notifications')}
           </p>
           {row.amount != null && (
             <p>

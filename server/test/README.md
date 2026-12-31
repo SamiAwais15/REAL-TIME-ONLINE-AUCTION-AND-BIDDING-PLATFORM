@@ -14,6 +14,16 @@ The integration tests need a local MongoDB replica set on `127.0.0.1:27854`. The
 
 To check all four modules without MongoDB, use `node --test server/test/dashboard.test.mjs server/test/marketplace.test.mjs server/test/inbox.test.mjs server/test/auctionResults.test.mjs`.
 
+## Check the private contact exchange
+
+Run the integration suite against a separate local replica set. Set `TEST_MONGO_PORT` to override the default port of 27854.
+
+1. Buy a fixed-price item. In **Notifications**, open the purchase receipt and submit a phone number. Check that the seller sees a prompt with no number. The buyer can change the submitted number while waiting.
+2. Submit the seller’s phone. Each account should receive a new **Contacts exchanged** notification with a clickable number for the other party. Reload and check that the contact is still there.
+3. Repeat with a sold auction. Only the seller and winner should have contact forms. The losing bidder, guests and unrelated accounts should receive no contact details.
+
+Numbers are specific to an order. The server checks their format (7–15 digits, optional leading plus) without verifying ownership. Both submissions complete the contact exchange. Payment and delivery are arranged separately. The listing stays sold while the exchange is pending.
+
 ## Check the dashboard and account settings
 
 Sign in to a test account and open **My dashboard** beside **Sign out**. Summary totals cover the entire account. Each view displays up to eight records per page, including items older than the public marketplace's latest 50.

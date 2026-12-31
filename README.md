@@ -9,6 +9,8 @@ Run `npm test` from the project root or the server folder. The suite starts its 
 
 ## Signup verification and Gmail notifications
 
+For password recovery, choose **Sign in → Forgot password?** and request a code for the registered email. The eight-digit reset code expires after ten minutes or five incorrect attempts. Requesting a new code replaces the old one after a one-minute cooldown. A successful reset signs out all sessions, sends a confirmation email and requires a fresh sign-in. Suspended accounts cannot reset their password.
+
 1. In [Google Cloud](https://console.cloud.google.com/apis/library/gmail.googleapis.com), enable the Gmail API. Configure Google Auth Platform with the Lotline name, support email and intended audience. For testing, include the sender and profile test accounts.
 2. Create a [Web application OAuth client](https://console.cloud.google.com/auth/clients). Register the exact redirect URI with your site origin followed by `/api/auth/google/callback`. The production URI is `https://lotline-production-1b998b3f.up.railway.app/api/auth/google/callback`.
 3. Configure `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the server. Use the existing stable `SESSION_SECRET`. Never put these secrets in Vite settings or source control.

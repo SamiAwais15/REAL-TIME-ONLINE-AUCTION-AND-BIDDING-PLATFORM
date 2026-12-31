@@ -1,5 +1,6 @@
 import { validEmail, senderInfo, googleReady } from './mail.js';
 import { Verification, issueCode, consumeCode, validChallenge } from './verification.js';
+import { initializeResets, resetPassword, sendResetCode } from './passwordReset.js';
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -22,7 +23,18 @@ export async function isAdmin(id) {
 }
 
 export function initializeUsers() {
-  return Promise.all([User.init(), Verification.init()]);
+  return Promise.all([User.init(), Verification.init(), initializeResets()]);
+}
+
+export function validPassword(value) {
+  return typeof value === 'string' && value.length >= 12 && Buffer.byteLength(value) <= 72;
+}
+
+export function expireSockets(io, id) {
+  if (!io) return;
+  const room = 'user:' + id;
+  io.to(room).emit('account:expired');
+  io.in(room).disconnectSockets(true);
 }
 
 export function requireUser(request, response, next) {
@@ -56,7 +68,7 @@ auth.post('/register', limitAccountAttempts, async (request, response) => {
     return response.status(400).json({ message: 'Enter a valid email address.' });
   }
 
-  if (password.length < 12 || Buffer.byteLength(password, 'utf8') > 72) {
+  if (!validPassword(password)) {
     return response.status(400).json({
       message: 'Use a password of at least 12 characters and at most 72 UTF-8 bytes.',
     });
@@ -76,6 +88,34 @@ auth.post('/register', limitAccountAttempts, async (request, response) => {
 
 const codeLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40,
   message: { message: 'Too many verification attempts. Please try again later.' } });
+
+const resetLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5,
+  keyGenerator: req => accountDetails(req.body).email.slice(0, 254),
+  message: { message: 'Too many reset requests. Try again in 15 minutes.' } });
+
+auth.post('/forgot-password', limitAccountAttempts, resetLimit, async (req, res) => {
+  const { email } = accountDetails(req.body);
+  if (!validEmail(email)) return res.status(400).json({ message: 'Enter a valid email address.' });
+  if (!googleReady() || !await senderInfo()) {
+    return res.status(503).json({ message: 'Password reset is temporarily unavailable. Try again later.' });
+  }
+  // Respond before the lookup so neither content nor delivery time discloses membership.
+  res.status(202).json({ message: 'If your account is active, check your email for a reset code.' });
+  sendResetCode(User, email).catch(() => console.warn('Unable to send a password reset code.'));
+});
+
+auth.post('/reset-password', codeLimit, async (req, res) => {
+  const { email, password } = accountDetails(req.body);
+  const code = req.body?.code;
+  if (!validPassword(password)) {
+    return res.status(400).json({ message: 'Use at least 12 characters and at most 72 UTF-8 bytes.' });
+  }
+  const userId = validEmail(email) && typeof code === 'string' && /^\d{8}$/.test(code) &&
+    await resetPassword(User, email, code, password);
+  if (!userId) return res.status(400).json({ message: 'Invalid or expired reset code. Request a new code after five wrong attempts.' });
+  expireSockets(req.app.get('io'), userId);
+  res.json({ signedOut: true });
+});
 
 auth.post('/resend', limitAccountAttempts, async (req, res) => {
   const { challenge } = req.body ?? {};

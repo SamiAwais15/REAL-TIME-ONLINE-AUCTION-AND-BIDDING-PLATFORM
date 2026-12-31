@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { rateLimit } from 'express-rate-limit';
-import { requireUser, User } from './auth.js';
+import { expireSockets, requireUser, User, validPassword } from './auth.js';
+export { validPassword };
 import { emitPrivate } from './notifications.js';
 import { dashboardIndexes, loadDashboard, parseDashboard } from './dashboardData.js';
 
@@ -13,9 +14,6 @@ const passwordLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5,
 export function validName(name) {
   return typeof name === 'string' && name.trim().length > 0 &&
     name.trim().length <= 50 && !/[\u0000-\u001f\u007f]/u.test(name);
-}
-export function validPassword(value) {
-  return typeof value === 'string' && value.length >= 12 && Buffer.byteLength(value) <= 72;
 }
 export function sessionMatches(account, session) {
   return !!account && !account.suspended && account.email === session.email &&
@@ -85,12 +83,7 @@ router.post('/password', passwordLimit, async (req, res) => {
   const saved = await User.updateOne({ _id: user._id, passwordHash: user.passwordHash },
     { $set: { passwordHash }, $inc: { sessionVersion: 1 } });
   if (!saved.modifiedCount) return res.status(409).json({ message: 'Password changed. Sign in again.' });
-  const room = 'user:' + user._id;
-  const io = req.app.get('io');
-  if (io) {
-    io.to(room).emit('account:expired');
-    io.in(room).disconnectSockets(true);
-  }
+  expireSockets(req.app.get('io'), user._id);
   // The version check revokes even a session whose store record is still present.
   req.session.destroy(error => {
     if (error) console.warn('Session cleanup deferred to expiry.');

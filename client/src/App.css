@@ -121,6 +121,7 @@
 }
 .fields input[type=file] { font-size: 14px; }
 .fields .link { min-height: 36px; }
+.fields .forgot-link { justify-self: end; margin: -12px 0 -7px; font-size: 14px; }
 .fields [role=status], .transaction [role=status] { color: var(--green); background: #edf0e9; padding: 10px; }
 .pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .sell, .inbox { width: min(620px,94vw); }

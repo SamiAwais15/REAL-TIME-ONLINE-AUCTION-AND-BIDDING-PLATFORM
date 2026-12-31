@@ -214,6 +214,77 @@ test('OTP attempts, expiry and resend invalidate old codes', async () => {
   await request('/auth/verify', { body: { challenge: next.challenge, code: fresh }, status: 400 });
 });
 
+const forgot = email => request('/auth/forgot-password', { body: { email }, status: 202 });
+const resetLetters = email => messages().filter(m => m.to === email && m.subject === 'Lotline password reset code');
+async function getResetCode(email) {
+  const before = resetLetters(email).length;
+  await forgot(email);
+  await waitUntil(() => resetLetters(email).length > before, 'reset email');
+  return resetLetters(email).at(-1).text.match(/\b\d{8}\b/)[0];
+}
+
+test('forgotten password can be reset once, revoking prior sessions and sockets', async t => {
+  const existing = await account('recover');
+  const { email } = existing;
+  const { socket } = await connect(t, existing);
+  const code = await getResetCode(email);
+  const unknown = await forgot('unknown@example.test');
+  const duplicate = await forgot(' RECOVER@example.test ');
+  assert.deepEqual(unknown.data, duplicate.data);
+  assert.deepEqual(Object.keys(unknown.data), ['message']);
+  const body = { email, code, password: randomUUID() };
+  await request('/auth/reset-password', { body: { ...body, password: 'short' }, status: 400 });
+  await request('/auth/reset-password', { body: { ...body, code: code.slice(0, 6) }, status: 400 });
+  assert.equal((await request('/auth/me', existing)).data.email, email);
+  const submit = () => fetch(base + '/api/auth/reset-password', { method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const results = await Promise.all([submit(), submit()]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 400]);
+  await waitUntil(() => !socket.connected, 'socket revocation');
+  assert.equal((await request('/auth/me', existing)).data.email, null);
+  await request('/auth/reset-password', { body, status: 400 });
+  await request('/auth/login', { body: { email, password }, status: 401 });
+  const fresh = await request('/auth/login', { body: { email, password: body.password } });
+  assert.equal(fresh.data.email, email);
+  assert.equal(resetLetters(email).length, 1);
+  assert.equal(resetLetters('unknown@example.test').length, 0);
+  const notice = await mongoose.connection.db.collection('mailjobs').findOne({ to: email });
+  assert.ok(notice?.subject === 'Lotline - Password reset' ||
+    messages().some(m => m.to === email && m.subject === 'Lotline - Password reset'));
+});
+
+test('reset codes expire, respect attempt limits, and cannot override a later password change or suspension', async () => {
+  const email = 'reset-limits@example.test';
+  const users = mongoose.connection.db.collection('users');
+  const records = mongoose.connection.db.collection('passwordresets');
+  await users.insertOne({ email, passwordHash: (await users.findOne({ email: seller.email })).passwordHash });
+  const retry = async () => {
+    await records.updateOne({ email }, { $set: { resendAt: new Date(0) } });
+    return getResetCode(email);
+  };
+  const rejected = code => request('/auth/reset-password', { body: { email, password: randomUUID(), code }, status: 400 });
+  const code = await getResetCode(email);
+  const ticket = await records.findOne({ email });
+  assert.equal(ticket.code, undefined);
+  assert.equal(ticket.digest.length, 64);
+  for (let i = 0; i < 5; i++) await rejected(code === '11111111' ? '22222222' : '11111111');
+  await rejected(code);
+  const next = await retry();
+  if (code !== next) await rejected(code);
+  await records.updateOne({ email }, { $set: { expires: new Date(0) } });
+  await rejected(next);
+  const stale = await retry();
+  await users.updateOne({ email }, { $inc: { sessionVersion: 1 } });
+  await rejected(stale);
+  const last = await retry();
+  await users.updateOne({ email }, { $set: { suspended: true } });
+  await rejected(last);
+  await forgot(email);
+  await request('/auth/forgot-password', { body: { email }, status: 429 });
+  assert.equal(resetLetters(email).length, 4);
+  assert.equal((await users.findOne({ email })).suspended, true);
+});
+
 test('health, session lookup, guest access and invalid credentials', async () => {
   assert.equal((await request('/health')).data.database, 'connected');
   assert.equal((await request('/auth/me')).data.email, null);

@@ -110,49 +110,6 @@ export function LotDetails({ item, close, email, saved, toggle, api, retry, sold
   </Dialog>;
 }
 
-export function Login({ api, changeAccount, close, target }) {
-  const [register, setRegister] = useState(false);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function submit(event) {
-    event.preventDefault();
-    if (busy) return;
-    const values = Object.fromEntries(new FormData(event.currentTarget));
-    setMessage('');
-    setBusy(true);
-    try {
-      const account = await api(register ? '/auth/register' : '/auth/login', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values),
-      });
-      if (register) {
-        setRegister(false);
-        setMessage('Account created. Sign in to continue.');
-      } else {
-        changeAccount(account.email, account.admin, target);
-      }
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const title = register ? 'Create an account' : 'Sign in';
-  return <Dialog name={title} close={close}>
-    <div className="kicker">Lotline</div><h2>{title}</h2>
-    <form className="fields" key={String(register)} onSubmit={submit}>
-      <label>Email<input type="email" name="email" autoComplete="email" required /></label>
-      <label>Password<input type="password" name="password" autoComplete={register ? 'new-password' : 'current-password'}
-        minLength={register ? 12 : undefined} required /></label>
-      {register && <small>Use at least 12 characters.</small>}
-      {message && <p role="status">{message}</p>}
-      <button className="primary" disabled={busy}>{busy ? 'Please wait…' : title}</button>
-      <button className="link" type="button" disabled={busy} onClick={() => { setRegister(!register); setMessage(''); }}>
-        {register ? 'Back to sign in' : 'Create an account'}
-      </button>
-    </form>
-  </Dialog>;
-}
-
 export function Sell({ api, close, refresh }) {
   const [auction, setAuction] = useState(true);
   const [image, setImage] = useState('');
@@ -185,7 +142,7 @@ export function Sell({ api, close, refresh }) {
     }
   }
   return <Dialog name="Sell an item" kind="sell" close={close}>
-    {done ? <><h2>Listing submitted</h2><p role="status">Check My submissions in your account for approval updates.</p>
+    {done ? <><h2>Listing submitted</h2><p role="status">We’ll email you when your item is approved. You can also check My submissions.</p>
       <button className="primary" onClick={close}>Done</button></> :
       <><h2>Sell an item</h2>
         <form className="fields" onSubmit={publish}>

@@ -232,3 +232,14 @@
   .lot-price { font-size: 12px; gap: 2px 5px; }
   .pair { grid-template-columns: minmax(0,1fr); }
 }
+
+.fields .google-connect {
+  border: 1px solid var(--edge, #bcbfb7);
+  padding: 12px 16px;
+  background: #fff;
+  border-radius: 5px;
+  color: #174739;
+  font-weight: 600;
+}
+.fields input[autocomplete="one-time-code"] { letter-spacing: .35em; text-align: center; font-variant-numeric: tabular-nums; }
+.fields p { overflow-wrap: anywhere; }

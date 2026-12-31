@@ -5,7 +5,8 @@ import { AccountDashboard } from './AccountDashboard.jsx';
 import { LiveNotifications } from './LiveNotifications.jsx';
 import { useLiveListings } from './useLiveListings.js';
 import { markSold } from './marketplaceSync.mjs';
-import { Login, LotDetails, Sell } from './Trade.jsx';
+import { Login } from './Registration.jsx';
+import { LotDetails, Sell } from './Trade.jsx';
 import './App.css';
 import { useOrderResults } from './useOrderResults.js';
 import { useAuctionConnection } from './useAuctionConnection.js';
@@ -138,7 +139,17 @@ function readSaved() {
 
 function Marketplace({ admin, email, ready, changeAccount, accountNotice, isConnected, privateStatus, resume }) {
   const [items, setItems, retry, error, loaded] = useLiveListings(ready, email);
-  const [panel, setPanel] = useState(email ? resume : null);
+  const [panel, setPanel] = useState(() => {
+    const hash = window.location.hash;
+    if (admin && ['#gmail', '#gmail-failed'].includes(hash)) {
+      return { view: 'admin', gmailReturn: hash };
+    }
+    if (!email && ['#google', '#google-failed'].includes(hash)) return { view: 'login', googleReturn: hash };
+    return email ? resume : null;
+  });
+  useEffect(() => {
+    if (panel?.googleReturn || panel?.gmailReturn) window.history.replaceState(null, '', window.location.pathname);
+  }, [panel]);
   const [notice, setNotice] = useState('');
   const [query, search] = useState('');
   const [watching, watch] = useState(false);
@@ -185,7 +196,7 @@ function Marketplace({ admin, email, ready, changeAccount, accountNotice, isConn
   }
 
   if (email && admin && panel?.view === 'admin') {
-    return <Dashboard api={api} email={email} exit={close} signOut={signOut} notice={notice} />;
+    return <Dashboard gmailReturn={panel.gmailReturn} api={api} email={email} exit={close} signOut={signOut} notice={notice} />;
   }
 
   return <>
@@ -238,7 +249,7 @@ function Marketplace({ admin, email, ready, changeAccount, accountNotice, isConn
       <span>All prices in USD</span>
       <span role="status">{isConnected ? 'Live updates connected' : 'Connecting…'}</span>
     </footer>
-    {panel?.view === 'login' && <Login {...{ api, changeAccount, close }} target={panel.target} />}
+    {panel?.view === 'login' && <Login googleReturn={panel.googleReturn} {...{ api, changeAccount, close }} target={panel.target} />}
     {panel?.view === 'lot' && (selected ?
       <LotDetails item={selected} {...{ api, close, email, saved, toggle, retry, sold }}
         order={order?.id === selected._id ? order.orderId : null}

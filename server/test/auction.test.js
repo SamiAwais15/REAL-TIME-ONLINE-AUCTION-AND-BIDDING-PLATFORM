@@ -1,3 +1,7 @@
+import bcrypt from 'bcryptjs';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -14,6 +18,8 @@ import { markSold, mergeListings, startMarketSync } from '../../client/src/marke
 // Always use a new database on the local replica set, independent of .env.
 const database = 'auction_test_' + randomUUID().replaceAll('-', '');
 const uri = testUri(database);
+const mailbox = join(tmpdir(), database + '.jsonl');
+const messages = () => readFileSync(mailbox, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
 const origin = 'http://localhost:5173';
 const password = randomUUID();
 let approver, server, base, seller, alice, bob, viewer;
@@ -44,14 +50,10 @@ async function request(path, { cookie, body, status = 200 } = {}) {
 async function account(name) {
   const email = name + '@example.test';
   const body = { email, password };
-  // Reuse a test password hash for secondary fixtures to stay inside the login rate limit.
-  if (['offline', 'pages', 'viewer'].includes(name)) {
-    const users = mongoose.connection.db.collection('users');
-    const { passwordHash } = await users.findOne({ email: approver.email });
-    await users.insertOne({ email, passwordHash });
-  } else {
-    await request('/auth/register', { body, status: 201 });
-  }
+  // Legacy accounts remain active without re-registering.
+  const users = mongoose.connection.db.collection('users');
+  const passwordHash = approver ? (await users.findOne({ email: approver.email })).passwordHash : await bcrypt.hash(password, 12);
+  await users.insertOne({ email, passwordHash });
   const { cookie } = await request('/auth/login', { body });
   assert.match(cookie, /^auction\.sid=/);
   return { email, cookie };
@@ -61,10 +63,12 @@ before(async () => {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
   const hello = await mongoose.connection.db.admin().command({ hello: 1 });
   assert.ok(hello.setName, 'Start a local MongoDB replica set for transaction tests.');
-  server = spawn(process.execPath, [fileURLToPath(new URL('../src/index.js', import.meta.url))], {
+  writeFileSync(mailbox, '');
+  server = spawn(process.execPath, ['--import', new URL('../mockGoogle.mjs', import.meta.url).href, fileURLToPath(new URL('../src/index.js', import.meta.url))], {
     env: {
       ...process.env, NODE_ENV: 'test', PORT: '0', APP_ORIGIN: origin,
-      MONGODB_URI: uri, SESSION_SECRET: randomUUID(),
+      MONGODB_URI: uri, SESSION_SECRET: randomUUID(), TEST_MAILBOX: mailbox,
+      GOOGLE_CLIENT_ID: 'mock-id', GOOGLE_CLIENT_SECRET: 'mock-secret',
     },
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -87,6 +91,7 @@ after(async () => {
     await stopped;
   }
   try {
+    unlinkSync(mailbox);
     if (mongoose.connection.name === database) await mongoose.connection.dropDatabase();
   } finally {
     await mongoose.disconnect();
@@ -143,6 +148,71 @@ async function history(user, before) {
 async function dashboard(user, query = '') {
   return (await request('/dashboard' + query, user)).data;
 }
+
+async function consent(purpose, user) {
+  const start = await request('/auth/google/start', { ...user, body: { purpose } });
+  const cookie = start.cookie ?? user?.cookie;
+  const params = new URL(start.data.url).searchParams;
+  assert.equal(params.get('scope').includes('gmail.send'), purpose === 'sender');
+  const callback = state => fetch(base + '/api/auth/google/callback?code=' + purpose + '&state=' + state,
+    { headers: { Cookie: cookie }, redirect: 'manual' });
+  assert.equal((await callback('wrong')).status, 400);
+  const reply = await callback(params.get('state'));
+  assert.equal(reply.status, 302);
+  assert.equal(reply.headers.get('location'), purpose === 'sender' ? '/#gmail' : '/#google');
+  assert.equal((await callback(params.get('state'))).status, 400);
+  return { cookie };
+}
+
+test('Google name import and single-use signup OTP grant immediate access', async () => {
+  const email = 'member@example.test';
+  const body = { email, password };
+  await request('/auth/register', { body, status: 503 });
+  const denied = await fetch(base + '/api/auth/google/start', { method: 'POST',
+    headers: { Origin: origin, Cookie: alice.cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ purpose: 'sender' }) });
+  assert.equal(denied.status, 403);
+  await consent('sender', approver);
+  const profile = await consent('profile');
+  assert.equal((await request('/auth/google/profile', profile)).data.name, 'Sam Test');
+  const registration = await request('/auth/register', { ...profile, body, status: 202 });
+  const { challenge } = registration.data;
+  assert.deepEqual(Object.keys(registration.data).sort(), ['challenge', 'email']);
+  const user = () => mongoose.connection.db.collection('users').findOne({ email });
+  assert.equal(await user(), null);
+  const letter = messages().find(m => m.to === email);
+  const code = letter.text.match(/\b\d{6}\b/)[0];
+  await request('/auth/resend', { body: { challenge }, status: 429 });
+  const verify = (value, status) => request('/auth/verify', { body: { challenge, code: value }, status });
+  await verify(code === '123456' ? '123455' : '123456', 400);
+  await verify(code, 201);
+  await verify(code, 400);
+  const saved = await user();
+  assert.equal(saved.displayName, 'Sam Test');
+  assert.ok(saved.verifiedAt);
+  assert.equal(saved.pendingApproval, undefined);
+  const login = await request('/auth/login', { body });
+  assert.equal((await dashboard(login)).profile.displayName, 'Sam Test');
+});
+
+test('OTP attempts, expiry and resend invalidate old codes', async () => {
+  const email = 'again@example.test';
+  const { data } = await request('/auth/register', { body: { email, password }, status: 202 });
+  const { challenge } = data;
+  const code = messages().find(m => m.to === email).text.match(/\b\d{6}\b/)[0];
+  for (let i = 0; i < 5; i++) {
+    await request('/auth/verify', { body: { challenge, code: code === '111111' ? '222222' : '111111' }, status: 400 });
+  }
+  await request('/auth/verify', { body: { challenge, code }, status: 400 });
+  const records = mongoose.connection.db.collection('verifications');
+  await records.updateOne({ email }, { $set: { resendAt: new Date(0) } });
+  const next = (await request('/auth/resend', { body: { challenge }, status: 202 })).data;
+  assert.notEqual(next.challenge, challenge);
+  await request('/auth/verify', { body: { challenge, code }, status: 400 });
+  await records.updateOne({ email }, { $set: { expires: new Date(0) } });
+  const fresh = messages().filter(m => m.to === email).at(-1).text.match(/\b\d{6}\b/)[0];
+  await request('/auth/verify', { body: { challenge: next.challenge, code: fresh }, status: 400 });
+});
 
 test('health, session lookup, guest access and invalid credentials', async () => {
   assert.equal((await request('/health')).data.database, 'connected');
@@ -710,10 +780,17 @@ test('admin-only stats and review, private submissions and account suspension', 
   const body = { action: 'suspend', version: 0, note: 'Test' };
   await request(path, { ...alice, body, status: 403 });
   await request(path, { ...approver, body });
+  await request(path, { ...approver, body, status: 409 });
   await request('/listings/mine', { ...user, status: 401 });
   await request('/auth/login', { body: { email: user.email, password }, status: 403 });
   await request(path, { ...approver, body: { ...body, action: 'reinstate', version: 1 } });
   await request('/auth/login', { body: { email: user.email, password } });
+  await waitUntil(() => messages().some(m => m.to === user.email && m.subject.endsWith('Account reinstated')),
+    'reinstatement mail', 25000);
+  const suspended = messages().filter(m => m.to === user.email && m.subject.endsWith('Account suspended'));
+  assert.equal(suspended.length, 1);
+  assert.ok(!suspended[0].text.includes(body.note));
+  assert.ok(messages().some(m => m.to === seller.email && m.subject.endsWith('Listing approved')));
   const admin = (await request('/moderation/users?q=approver', approver)).data.items[0];
   await request('/moderation/users/' + admin._id, { ...approver, body, status: 409 });
 });

@@ -1,3 +1,5 @@
+import { validEmail, senderInfo, googleReady } from './mail.js';
+import { Verification, issueCode, consumeCode, validChallenge } from './verification.js';
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -5,6 +7,7 @@ import mongoose from 'mongoose';
 
 export const User = mongoose.model('User', new mongoose.Schema({
   email: { type: String, required: true, unique: true },
+  verifiedAt: Date,
   suspended: { type: Boolean, default: false },
   accessVersion: { type: Number, default: 0 },
   accessLog: { type: [{ by: String, action: String, at: Date, note: String }], select: false },
@@ -19,7 +22,7 @@ export async function isAdmin(id) {
 }
 
 export function initializeUsers() {
-  return User.init();
+  return Promise.all([User.init(), Verification.init()]);
 }
 
 export function requireUser(request, response, next) {
@@ -49,7 +52,7 @@ export const auth = Router();
 auth.post('/register', limitAccountAttempts, async (request, response) => {
   const { email, password } = accountDetails(request.body);
 
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!validEmail(email)) {
     return response.status(400).json({ message: 'Enter a valid email address.' });
   }
 
@@ -59,10 +62,42 @@ auth.post('/register', limitAccountAttempts, async (request, response) => {
     });
   }
 
+  if (await User.exists({ email })) {
+    return response.status(409).json({ message: 'That email is already registered.' });
+  }
+  if (!googleReady() || !await senderInfo()) {
+    return response.status(503).json({ message: 'Registration is waiting for Gmail setup. Existing users can still sign in.' });
+  }
+  const profile = request.session.googleProfile;
+  const displayName = profile?.email === email && profile.expires > Date.now() ? profile.name : '';
+  const passwordHash = await bcrypt.hash(password, 12);
+  return issueCode(response, { email, passwordHash, displayName });
+});
+
+const codeLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40,
+  message: { message: 'Too many verification attempts. Please try again later.' } });
+
+auth.post('/resend', limitAccountAttempts, async (req, res) => {
+  const { challenge } = req.body ?? {};
+  const record = validChallenge(challenge) && await Verification.findOne({ challenge, expires: { $gt: new Date() } });
+  if (!record) return res.status(400).json({ message: 'Restart registration to request a new code.' });
+  const { email, passwordHash, displayName } = record;
+  return issueCode(res, { email, passwordHash, displayName }, challenge);
+});
+
+auth.post('/verify', codeLimit, async (request, response) => {
+  const { challenge, code } = request.body ?? {};
   try {
-    const passwordHash = await bcrypt.hash(password, 12);
-    const user = await User.create({ email, passwordHash });
-    response.status(201).json({ email: user.email });
+    const account = await mongoose.connection.transaction(async session => {
+      const data = await consumeCode(challenge, code, session);
+      if (!data) return null;
+      const { email, passwordHash, displayName } = data;
+      const user = new User({ email, passwordHash, displayName, verifiedAt: new Date() });
+      return user.save({ session });
+    });
+    if (!account) return response.status(400).json({ message: 'Invalid or expired code. Request a new code after five attempts.' });
+    delete request.session.googleProfile;
+    response.status(201).json({ email: account.email });
   } catch (error) {
     if (error.code === 11000) {
       return response.status(409).json({ message: 'That email is already registered.' });
@@ -71,7 +106,10 @@ auth.post('/register', limitAccountAttempts, async (request, response) => {
   }
 });
 
-auth.post('/login', limitAccountAttempts, async (request, response) => {
+const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20,
+  message: { message: 'Too many sign-in attempts. Please try again later.' } });
+
+auth.post('/login', loginLimit, async (request, response) => {
   const { email, password } = accountDetails(request.body);
   if (!email || !password || Buffer.byteLength(password, 'utf8') > 72) {
     return response.status(401).json({ message: 'Invalid email or password.' });

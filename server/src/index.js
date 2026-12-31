@@ -1,3 +1,5 @@
+import { google } from './google.js';
+import { MailJob, startMailWorker } from './mail.js';
 import { moderation } from './moderation.js';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +86,7 @@ async function start() {
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
 
   await initializeUsers();
+  await MailJob.init();
   // Only provision a new owner. Never promote an existing public registration
   // or replace a changed password on restart.
   const { BOOTSTRAP_EMAIL, BOOTSTRAP_HASH } = process.env;
@@ -145,6 +148,7 @@ async function start() {
   app.set('io', io);
   await installDashboard(app, io);
 
+  app.use('/api/auth/google', google);
   app.use('/api/auth', auth);
   app.use('/api/moderation', moderation);
   app.use('/api/listings', listings);
@@ -173,6 +177,7 @@ async function start() {
     console.log('Socket.IO server initialized.');
     console.log('Auction background worker started.');
     startWorker(io);
+    startMailWorker();
   });
 }
 

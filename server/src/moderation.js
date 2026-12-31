@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+import { queueNotice } from './mail.js';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { requireUser, isAdmin, User } from './auth.js';
@@ -100,9 +102,17 @@ moderation.post('/:id/decision', async (req, res) => {
   if (action === 'reject') changes.status = 'rejected';
   if (restore || action === 'approve') changes.status = item.mode === 'direct' ? 'available' : 'active';
   // Recheck version, sale state and bid count atomically with the audit entry.
-  const result = await Listing.updateOne(filter, {
-    $set: changes, $inc: { reviewVersion: 1 },
-    $push: { decisions: { action, note: note.trim(), by: req.session.email, at: new Date(), reports: item.reports } },
+  const result = await mongoose.connection.transaction(async session => {
+    const result = await Listing.updateOne(filter, {
+      $set: changes, $inc: { reviewVersion: 1 },
+      $push: { decisions: { action, note: note.trim(), by: req.session.email, at: new Date(), reports: item.reports } },
+    }, { session });
+    if (result.modifiedCount && action === 'approve') {
+      const seller = await User.findById(item.seller).select('email').session(session);
+      if (seller) await queueNotice(session, seller.email, 'Listing approved',
+        'Your listing “' + item.title + '” has been approved and is now available on Lotline.');
+    }
+    return result;
   });
   if (!result.modifiedCount) return conflict();
   if (action === 'approve') announceListing(req.app.get('io'), 'created', item._id);
@@ -143,18 +153,28 @@ moderation.post('/users/:id', async (req, res) => {
   }
   const suspend = action === 'suspend';
   const filter = {
-    _id: req.params.id, admin: { $ne: true }, suspended: suspend ? { $ne: true } : true,
+    _id: req.params.id, admin: { $ne: true },
+    suspended: action === 'reinstate' ? true : { $ne: true },
     accessVersion: version === 0 ? { $in: [null, 0] } : version,
   };
-  const changed = await User.updateOne(filter, {
-    $set: { suspended: suspend }, $inc: { accessVersion: 1, sessionVersion: 1 },
-    $push: { accessLog: { by: req.session.email, action, note: note.trim(), at: new Date() } },
+  const status = suspend ? 'suspended' : 'reinstated';
+  const changed = await mongoose.connection.transaction(async session => {
+    const user = await User.findOneAndUpdate(filter, {
+      $set: { suspended: suspend }, $inc: { accessVersion: 1, sessionVersion: 1 },
+      $push: { accessLog: { by: req.session.email, action, note: note.trim(), at: new Date() } },
+    }, { session }).select('email');
+    if (!user) return false;
+    await queueNotice(session, user.email, 'Account ' + status,
+      'Your Lotline account has been ' + status + '. ' + (suspend
+        ? 'You can no longer sign in. Contact the administrator if you believe this was a mistake.'
+        : 'You can now sign in with your email and password.'));
+    return true;
   });
-  if (!changed.modifiedCount) return res.status(409).json({ message: 'Protected or outdated account. Refresh and try again.' });
+  if (!changed) return res.status(409).json({ message: 'Protected or outdated account. Refresh and try again.' });
   if (suspend) {
     const room = req.app.get('io').in('user:' + req.params.id.toLowerCase());
     room.emit('notification:status', 'missing-session');
     room.disconnectSockets(true);
   }
-  res.json({ message: suspend ? 'Account suspended.' : 'Account reinstated.' });
+  res.json({ message: 'Account ' + status + '. Email queued.' });
 });

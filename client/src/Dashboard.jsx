@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { GoogleButton } from './Registration.jsx';
 import './adminDashboard.css';
 
 const pages = {
@@ -39,6 +40,21 @@ function MyListings({ api }) {
   if (!data) return <p>{error || 'Loading…'}</p>;
   return data.length ? data.map(row => <p key={row.id}><strong>{row.title}</strong> · {states[row.status]}
     {row.reason && <><br />{row.reason}</>}</p>) : <p>No submissions yet.</p>;
+}
+
+function GmailSettings({ api }) {
+  const { data, error } = useData(api, '/auth/google/sender');
+  if (!data) return <p role="status">{error || 'Checking Gmail…'}</p>;
+  return <>
+    <h2>Outgoing email</h2>
+    <article><div>
+      <strong>{data.sender ? 'Gmail sender · ' + data.sender : 'Connect a Gmail sender'}</strong>
+      <p>Lotline sends signup codes, item approvals and account status updates from this mailbox.</p>
+      {!data.enabled ? <small>Configure the Google client ID and secret on the server. Use {data.callback} as the redirect URI.</small> :
+        <GoogleButton api={api} sender />}
+      {data.failed > 0 && <p role="status">{data.failed} emails awaiting retry. Check Gmail permissions if this persists.</p>}
+    </div></article>
+  </>;
 }
 
 function Overview({ stats, go }) {
@@ -173,7 +189,7 @@ function Workspace({ api, view, go, done, suspended }) {
   const users = view === 'users';
   const path = '/moderation' + (users ? '/users?' : '?view=' + view + '&') +
     new URLSearchParams({ page, q, suspended: blocked ? 1 : 0 });
-  if (view === 'home') return data ? <Overview stats={data} go={go} /> : <p>{error || 'Loading…'}</p>;
+  if (view === 'home') return data ? <><Overview stats={data} go={go} /><GmailSettings api={api} /></> : <p>{error || 'Loading…'}</p>;
   return <>
     <form className="search" onSubmit={event => {
       event.preventDefault();
@@ -225,10 +241,11 @@ function PasswordForm({ api, email }) {
   </form></article>;
 }
 
-export function Dashboard({ api, email, exit, signOut, notice }) {
+export function Dashboard({ api, email, exit, signOut, notice, gmailReturn }) {
   const [view, setView] = useState('home');
   const [revision, update] = useState(0);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(gmailReturn === '#gmail' ? 'Gmail connected.' :
+    gmailReturn === '#gmail-failed' ? 'Gmail connection failed. Check the sender and grant permission to send mail.' : '');
   const [suspended, setSuspended] = useState(false);
   function done(text) {
     setMessage(text);

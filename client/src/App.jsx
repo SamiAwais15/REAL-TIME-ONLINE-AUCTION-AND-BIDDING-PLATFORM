@@ -246,6 +246,7 @@ function Marketplace({ admin, email, ready, changeAccount, accountNotice, isConn
       show={id => show({ view: 'lot', id })} clear={() => navigate(false)} />
     <footer className="wrap foot">
       <Brand />
+      <a href="/privacy.html">Privacy</a>
       <span>All prices in USD</span>
       <span role="status">{isConnected ? 'Live updates connected' : 'Connecting…'}</span>
     </footer>

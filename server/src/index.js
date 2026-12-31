@@ -1,5 +1,5 @@
 import { google } from './google.js';
-import { MailJob, startMailWorker } from './mail.js';
+import { MailJob, startMailWorker, initializeSender } from './mail.js';
 import { moderation } from './moderation.js';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +87,7 @@ async function start() {
 
   await initializeUsers();
   await MailJob.init();
+  await initializeSender();
   // Only provision a new owner. Never promote an existing public registration
   // or replace a changed password on restart.
   const { BOOTSTRAP_EMAIL, BOOTSTRAP_HASH } = process.env;

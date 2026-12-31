@@ -11,10 +11,10 @@ globalThis.fetch = async (url, { body, headers }) => {
         scope: 'openid email https://www.googleapis.com/auth/gmail.send' });
     }
     assert.equal(body.get('refresh_token'), 'temporary');
-    return Response.json({ access_token: 'delivery' });
+    return Response.json({ access_token: 'delivery', scope: 'openid email https://www.googleapis.com/auth/gmail.send' });
   }
   if (url === 'https://openidconnect.googleapis.com/v1/userinfo') {
-    const email = headers.Authorization === 'Bearer sender' ? 'sender@example.test' : 'member@example.test';
+    const email = ['Bearer sender', 'Bearer delivery'].includes(headers.Authorization) ? 'sender@example.test' : 'member@example.test';
     return Response.json({ email, name: 'Sam Test', email_verified: true });
   }
   assert.equal(url, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');

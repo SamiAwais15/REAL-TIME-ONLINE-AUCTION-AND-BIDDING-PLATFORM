@@ -49,6 +49,21 @@ export async function connectSender(email, tokens) {
   await Sender.updateOne({ _id: 'gmail' }, { $set: { email, secret } }, { upsert: true });
 }
 
+// Provision a new deployment before the first signup. The admin can
+// subsequently reconnect the mailbox without an environment change.
+export async function initializeSender() {
+  const { GMAIL_SENDER: email, GMAIL_REFRESH_TOKEN: token } = process.env;
+  if (!email || !token || !googleReady() || await senderInfo()) return;
+  const tokens = await tokenRequest({ grant_type: 'refresh_token', refresh_token: token });
+  const profile = await googleRequest('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { Authorization: 'Bearer ' + tokens.access_token },
+  });
+  if (!profile.email_verified || profile.email !== email || !validEmail(email)) {
+    throw new Error('Gmail sender mismatch');
+  }
+  await connectSender(email, { ...tokens, refresh_token: token });
+}
+
 // A single mailbox per recipient. Never interpolate untrusted input into headers.
 export function validEmail(value) {
   return typeof value === 'string' && value.length <= 254 &&

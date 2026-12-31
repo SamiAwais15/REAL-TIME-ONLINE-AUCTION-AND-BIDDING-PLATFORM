@@ -68,7 +68,7 @@ before(async () => {
     env: {
       ...process.env, NODE_ENV: 'test', PORT: '0', APP_ORIGIN: origin,
       MONGODB_URI: uri, SESSION_SECRET: randomUUID(), TEST_MAILBOX: mailbox,
-      GOOGLE_CLIENT_ID: 'mock-id', GOOGLE_CLIENT_SECRET: 'mock-secret',
+      GOOGLE_CLIENT_ID: 'mock-id', GOOGLE_CLIENT_SECRET: 'mock-secret', GMAIL_SENDER: '', GMAIL_REFRESH_TOKEN: '',
     },
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],

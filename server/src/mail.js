@@ -82,7 +82,7 @@ export async function sendMail({ to, subject, text }) {
   const refresh_token = Buffer.concat([decipher.update(secret.subarray(28)), decipher.final()]).toString();
   const { access_token } = await tokenRequest({ grant_type: 'refresh_token', refresh_token });
   const message = [
-    'From: Lotline <' + email + '>', 'To: ' + to, 'Subject: ' + subject,
+    'From: Lotline Support <' + email + '>', 'To: ' + to, 'Subject: ' + subject,
     'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64',
     '', Buffer.from(text).toString('base64').match(/.{1,76}/g).join('\r\n'),
   ].join('\r\n');

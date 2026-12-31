@@ -21,6 +21,7 @@ globalThis.fetch = async (url, { body, headers }) => {
   assert.equal(headers.Authorization, 'Bearer delivery');
   const raw = Buffer.from(JSON.parse(body).raw, 'base64url').toString();
   const [envelope, content] = raw.split('\r\n\r\n');
+  assert.ok(envelope.startsWith('From: Lotline Support <sender@example.test>\r\n'));
   const mail = { to: /^To: (.+)$/m.exec(envelope)[1], subject: /^Subject: (.+)$/m.exec(envelope)[1],
     text: Buffer.from(content, 'base64').toString() };
   appendFileSync(process.env.TEST_MAILBOX, JSON.stringify(mail) + '\n');

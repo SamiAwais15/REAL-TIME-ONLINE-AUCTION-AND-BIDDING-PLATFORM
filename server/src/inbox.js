@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { requireUser } from './auth.js';
 import { Notification } from './inboxStore.js';
-import { emitPrivate } from './notifications.js';
+import { emitAlerts, emitPrivate } from './notifications.js';
+import { attachContacts, normalizePhone, submitContact } from './dealContacts.js';
 
 export const inbox = Router();
 const validId = value => typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);
@@ -33,13 +34,28 @@ inbox.get('/', async (req, res) => {
   const items = rows.slice(0, pageSize).map(({ _id, ...fields }) => ({
     id: String(_id), ...fields,
   }));
+  await attachContacts(items, recipient);
   res.json({ items, unreadCount, next: rows.length > pageSize ? items.at(-1).id : null });
 });
 
-function changed(req) {
+inbox.post('/deals/:listing/contact', async (req, res) => {
+  const { listing } = req.params;
+  const phone = normalizePhone(req.body?.phone);
+  if (!validId(listing) || !phone || Object.keys(req.body).length !== 1) {
+    return res.status(400).json({ message: 'Enter a phone number with 7 to 15 digits.' });
+  }
+  const result = await submitContact(listing, req.session.userId, phone);
+  if (!result) return res.status(404).json({ message: 'Order unavailable.' });
   const io = req.app.get('io');
-  if (io) emitPrivate(io, req.session.userId, 'inbox:changed', {}).catch(error => {
-    console.error('Read status sync failed', error.name);
+  if (io && result.alerts) await emitAlerts(io, result.alerts);
+  for (const user of result.refresh ?? []) changed(req, user);
+  res.json({ completed: result.completed });
+});
+
+function changed(req, user = req.session.userId) {
+  const io = req.app.get('io');
+  if (io) emitPrivate(io, user, 'inbox:changed', {}).catch(error => {
+    console.error('Inbox sync failed', error.name);
   });
 }
 

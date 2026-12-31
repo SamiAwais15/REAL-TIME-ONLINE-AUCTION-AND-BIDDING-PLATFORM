@@ -10,9 +10,19 @@ npm --prefix client run lint
 npm --prefix client run build
 ```
 
-The integration tests need a local MongoDB replica set on `127.0.0.1:27017`. They run on temporary databases with random names and remove them afterward. The API uses a free port. Allow about 35 seconds for account setup, two reminder scans and the closing scan. The concurrency test runs four competing scans and a repeat scan. It checks for one order on the sold auction and one closing event per listing.
+The integration tests need a local MongoDB replica set on `127.0.0.1:27854`. They run on temporary databases with random names and remove them afterward. The API uses a free port. Allow one to two minutes for account setup, two reminder scans and the closing scan. The concurrency test runs four competing scans and a repeat scan. It checks for one order on the sold auction and one closing event per listing.
 
 To check all four modules without MongoDB, use `node --test server/test/dashboard.test.mjs server/test/marketplace.test.mjs server/test/inbox.test.mjs server/test/auctionResults.test.mjs`.
+
+## Check the private contact exchange
+
+Run the integration suite against a separate local replica set. Set `TEST_MONGO_PORT` to override the default port of 27854.
+
+1. Buy a fixed-price item. In **Notifications**, open the purchase receipt and submit a phone number. Check that the seller sees a prompt with no number. The buyer can change the submitted number while waiting.
+2. Submit the seller’s phone. Each account should receive a new **Contacts exchanged** notification with a clickable number for the other party. Reload and check that the contact is still there.
+3. Repeat with a sold auction. Only the seller and winner should have contact forms. The losing bidder, guests and unrelated accounts should receive no contact details.
+
+Numbers are specific to an order. The server checks their format (7–15 digits, optional leading plus) without verifying ownership. Both submissions complete the contact exchange. Payment and delivery are arranged separately. The listing stays sold while the exchange is pending.
 
 ## Check the dashboard and account settings
 

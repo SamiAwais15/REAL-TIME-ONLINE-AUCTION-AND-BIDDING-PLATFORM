@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { socket } from './socket.js';
 
-const results = new Set(['auction-sold', 'auction-unsold', 'auction-won', 'auction-lost', 'direct-purchased', 'direct-sold']);
+const results = new Set(['contacts-ready', 'auction-sold', 'auction-unsold', 'auction-won', 'auction-lost', 'direct-purchased', 'direct-sold']);
 
 export function useOrderResults(email) {
   const [rows, setRows] = useState(null);

@@ -61,6 +61,10 @@ const orderSchema = new mongoose.Schema({
     default: 'placed',
   },
 
+  // Consent and contact details are specific to this order.
+  sellerPhone: { type: String, select: false },
+  buyerPhone: { type: String, select: false },
+
 }, {
   timestamps: true,
 });
@@ -474,6 +478,8 @@ sales.get('/orders', requireUser, async (req, res) => {
   const results = orders.map(order => ({
 
     orderId: order._id,
+
+    contactsExchanged: order.status === 'completed',
 
     listing: order.listing,
 

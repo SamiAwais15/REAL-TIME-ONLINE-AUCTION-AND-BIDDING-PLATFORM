@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import mongoose from 'mongoose';
+import { testUri } from '../testUri.js';
 import { Bid } from '../src/auctions.js';
 import { Listing } from '../src/listings.js';
 import { closeDueAuctions, Order } from '../src/sales.js';
@@ -9,7 +10,7 @@ import { closeDueAuctions, Order } from '../src/sales.js';
 test('competing and repeated scans commit a single order and publish one close event per auction', async t => {
   // Use a separate database so the running API worker cannot win this race.
   const database = 'closure_test_' + randomUUID().replaceAll('-', '');
-  await mongoose.connect('mongodb://127.0.0.1:27017/' + database, { serverSelectionTimeoutMS: 5000 });
+  await mongoose.connect(testUri(database), { serverSelectionTimeoutMS: 5000 });
   t.after(async () => {
     try {
       if (mongoose.connection.name === database) await mongoose.connection.dropDatabase();
@@ -17,6 +18,8 @@ test('competing and repeated scans commit a single order and publish one close e
       await mongoose.disconnect();
     }
   });
+  const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+  assert.ok(hello.setName, 'Start a local MongoDB replica set for transaction tests.');
   await Promise.all([Listing.init(), Bid.init(), Order.init()]);
   const seller = new mongoose.Types.ObjectId();
   const bidder = new mongoose.Types.ObjectId();

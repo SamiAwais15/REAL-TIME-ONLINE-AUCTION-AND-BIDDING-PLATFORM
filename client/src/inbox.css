@@ -37,6 +37,35 @@
 .auction-inbox button:disabled { opacity: .56; cursor: default; }
 .auction-inbox button:enabled:hover { border-color: var(--accent); }
 .auction-inbox footer { justify-content: center; }
+.auction-inbox .deal-contact {
+  margin-top: .7rem;
+  padding-top: .65rem;
+  border-top: 1px solid var(--edge);
+  font-size: .91rem;
+}
+.auction-inbox .deal-contact a { color: var(--accent); font-weight: 700; }
+.auction-inbox .deal-contact label { display: block; font-weight: 600; }
+.auction-inbox .deal-contact input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 19rem;
+  margin: .35rem 0;
+  padding: .55rem .7rem;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+}
+.auction-inbox .deal-contact p { color: var(--muted); }
+.auction-inbox .deal-contact button { margin: .5rem .4rem 0 0; }
+.auction-inbox .deal-contact button[type=submit] {
+  color: var(--surface);
+  background: var(--accent);
+}
 @media (prefers-color-scheme: dark) {
   .auction-inbox {
     --surface: #192423;

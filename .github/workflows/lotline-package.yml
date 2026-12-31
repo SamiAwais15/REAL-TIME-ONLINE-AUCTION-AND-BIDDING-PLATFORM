@@ -26,7 +26,7 @@ jobs:
       - name: Build the application from the production Dockerfile
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+          docker build --platform linux/amd64 --provenance=false --sbom=false --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$SOURCE" \
             --label "org.opencontainers.image.version=1.0.0" \
             --label "org.opencontainers.image.description=Lotline auction marketplace and real-time bidding server" \
@@ -52,7 +52,12 @@ jobs:
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io >/dev/null' EXIT
-          docker push "$IMAGE"
+          docker image inspect --format '{{json .Config.Labels}}' "$IMAGE"
+          if ! docker push -q "$IMAGE"; then
+            gh api users/SamiAwais15/packages/container/lotline-auctions --jq '{visibility, html_url, repository: .repository.full_name}' || true
+            docker buildx imagetools inspect "$IMAGE" || true
+            exit 1
+          fi
           docker pull "$IMAGE"
           test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$SOURCE"
           docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE"

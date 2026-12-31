@@ -22,7 +22,7 @@ async function api(path, options) {
     throw new Error('The API is unavailable. Check that the server is running.');
   }
   const data = await response.json();
-  if (!response.ok) throw new Error(data.message ?? 'Request failed.');
+  if (!response.ok) throw Object.assign(new Error(data.message ?? 'Request failed.'), { status: response.status });
   return data;
 }
 

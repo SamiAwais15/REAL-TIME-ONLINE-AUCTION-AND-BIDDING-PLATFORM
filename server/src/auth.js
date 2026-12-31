@@ -61,13 +61,21 @@ const limitAccountAttempts = rateLimit({
 
 export const auth = Router();
 
+export function currentProfile(session) {
+  const profile = session.googleProfile;
+  return profile?.id && profile.expires > Date.now() ? profile : null;
+}
+
 auth.post('/register', limitAccountAttempts, async (request, response) => {
-  const { email, password } = accountDetails(request.body);
-
-  if (!validEmail(email)) {
-    return response.status(400).json({ message: 'Enter a valid email address.' });
+  const profile = currentProfile(request.session);
+  const { profileId, password } = request.body ?? {};
+  if (!profile || profile.id !== profileId) {
+    return response.status(403).json({ message: 'Choose your Google account again to continue signup.' });
   }
-
+  if (Object.keys(request.body).length !== 2) {
+    return response.status(400).json({ message: 'Choose a Google account to change the signup email.' });
+  }
+  const { email, name: displayName } = profile;
   if (!validPassword(password)) {
     return response.status(400).json({
       message: 'Use a password of at least 12 characters and at most 72 UTF-8 bytes.',
@@ -80,10 +88,8 @@ auth.post('/register', limitAccountAttempts, async (request, response) => {
   if (!googleReady() || !await senderInfo()) {
     return response.status(503).json({ message: 'Registration is waiting for Gmail setup. Existing users can still sign in.' });
   }
-  const profile = request.session.googleProfile;
-  const displayName = profile?.email === email && profile.expires > Date.now() ? profile.name : '';
   const passwordHash = await bcrypt.hash(password, 12);
-  return issueCode(response, { email, passwordHash, displayName });
+  return issueCode(response, { email, passwordHash, displayName, profileId });
 });
 
 const codeLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40,
@@ -119,17 +125,20 @@ auth.post('/reset-password', codeLimit, async (req, res) => {
 
 auth.post('/resend', limitAccountAttempts, async (req, res) => {
   const { challenge } = req.body ?? {};
-  const record = validChallenge(challenge) && await Verification.findOne({ challenge, expires: { $gt: new Date() } });
+  const profileId = currentProfile(req.session)?.id;
+  const record = profileId && validChallenge(challenge) && await Verification.findOne({
+    profileId, challenge, expires: { $gt: new Date() },
+  });
   if (!record) return res.status(400).json({ message: 'Restart registration to request a new code.' });
   const { email, passwordHash, displayName } = record;
-  return issueCode(res, { email, passwordHash, displayName }, challenge);
+  return issueCode(res, { email, passwordHash, displayName, profileId }, challenge);
 });
 
 auth.post('/verify', codeLimit, async (request, response) => {
   const { challenge, code } = request.body ?? {};
   try {
     const account = await mongoose.connection.transaction(async session => {
-      const data = await consumeCode(challenge, code, session);
+      const data = await consumeCode(challenge, code, request.session.googleProfile?.id, session);
       if (!data) return null;
       const { email, passwordHash, displayName } = data;
       const user = new User({ email, passwordHash, displayName, verifiedAt: new Date() });

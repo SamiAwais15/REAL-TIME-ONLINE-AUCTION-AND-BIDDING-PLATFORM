@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { isAdmin } from './auth.js';
+import { currentProfile, isAdmin } from './auth.js';
 import { validName } from './dashboard.js';
 import { MailJob, callbackUrl, connectSender, gmailScope, googleReady, googleRequest, senderInfo, tokenRequest, validEmail } from './mail.js';
 
@@ -14,14 +14,9 @@ google.use((_req, res, next) => {
   next();
 });
 
-export function currentProfile(session) {
-  const profile = session.googleProfile;
-  return profile?.expires > Date.now() ? profile : null;
-}
-
 google.get('/profile', (req, res) => {
   const profile = currentProfile(req.session);
-  res.json({ enabled: googleReady(), email: profile?.email, name: profile?.name });
+  res.json({ enabled: googleReady(), email: profile?.email, name: profile?.name, profileId: profile?.id });
 });
 
 google.get('/sender', async (req, res) => {
@@ -69,8 +64,7 @@ google.get('/callback', async (req, res) => {
       await connectSender(email, tokens);
     } else {
       const name = profile.name?.trim().slice(0, 50);
-      if (!validName(name)) throw new Error('Missing profile name');
-      req.session.googleProfile = { email, name, expires: Date.now() + ttl };
+      req.session.googleProfile = { id: random(), email, name: validName(name) ? name : '', expires: Date.now() + ttl };
     }
     res.redirect(destination);
   } catch {

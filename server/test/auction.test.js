@@ -149,43 +149,61 @@ async function dashboard(user, query = '') {
   return (await request('/dashboard' + query, user)).data;
 }
 
-async function consent(purpose, user) {
+async function consent(purpose, user, identity = purpose) {
   const start = await request('/auth/google/start', { ...user, body: { purpose } });
   const cookie = start.cookie ?? user?.cookie;
   const params = new URL(start.data.url).searchParams;
   assert.equal(params.get('scope').includes('gmail.send'), purpose === 'sender');
-  const callback = state => fetch(base + '/api/auth/google/callback?code=' + purpose + '&state=' + state,
+  const callback = state => fetch(base + '/api/auth/google/callback?code=' + identity + '&state=' + state,
     { headers: { Cookie: cookie }, redirect: 'manual' });
   assert.equal((await callback('wrong')).status, 400);
   const reply = await callback(params.get('state'));
   assert.equal(reply.status, 302);
-  assert.equal(reply.headers.get('location'), purpose === 'sender' ? '/#gmail' : '/#google');
+  assert.equal(reply.headers.get('location'), identity === 'unverified' ? '/#google-failed' :
+    purpose === 'sender' ? '/#gmail' : '/#google');
   assert.equal((await callback(params.get('state'))).status, 400);
   return { cookie };
 }
 
+test('signup only accepts a verified Google session and cannot redirect the OTP', async () => {
+  const rejected = await consent('profile', undefined, 'unverified');
+  assert.equal((await request('/auth/google/profile', rejected)).data.email, undefined);
+  await request('/auth/register', { ...rejected, body: { email: 'unknown@example.test', password }, status: 403 });
+  const profile = await consent('profile');
+  const { profileId } = (await request('/auth/google/profile', profile)).data;
+  await request('/auth/register', { ...profile, body: { profileId, password }, status: 503 });
+  await request('/auth/register', { body: { profileId, password }, status: 403 });
+  assert.equal(messages().length, 0);
+});
+
 test('Google name import and single-use signup OTP grant immediate access', async () => {
   const email = 'member@example.test';
   const body = { email, password };
-  await request('/auth/register', { body, status: 503 });
   const denied = await fetch(base + '/api/auth/google/start', { method: 'POST',
     headers: { Origin: origin, Cookie: alice.cookie, 'Content-Type': 'application/json' },
     body: JSON.stringify({ purpose: 'sender' }) });
   assert.equal(denied.status, 403);
   await consent('sender', approver);
   const profile = await consent('profile');
-  assert.equal((await request('/auth/google/profile', profile)).data.name, 'Sam Test');
-  const registration = await request('/auth/register', { ...profile, body, status: 202 });
+  const { name, profileId } = (await request('/auth/google/profile', profile)).data;
+  assert.equal(name, 'Sam Test');
+  await request('/auth/register', { ...profile, body: { profileId, email: 'other@example.test', password }, status: 400 });
+  assert.equal(messages().length, 0);
+  const registration = await request('/auth/register', { ...profile, body: { profileId, password }, status: 202 });
+  assert.equal(registration.data.email, email);
   const { challenge } = registration.data;
   assert.deepEqual(Object.keys(registration.data).sort(), ['challenge', 'email']);
   const user = () => mongoose.connection.db.collection('users').findOne({ email });
   assert.equal(await user(), null);
   const letter = messages().find(m => m.to === email);
   const code = letter.text.match(/\b\d{6}\b/)[0];
-  await request('/auth/resend', { body: { challenge }, status: 429 });
-  const verify = (value, status) => request('/auth/verify', { body: { challenge, code: value }, status });
+  await request('/auth/resend', { body: { challenge }, status: 400 });
+  await request('/auth/resend', { ...profile, body: { challenge }, status: 429 });
+  await request('/auth/verify', { body: { challenge, code }, status: 400 });
+  const verify = (value, status) => request('/auth/verify', { ...profile, body: { challenge, code: value }, status });
   await verify(code === '123456' ? '123455' : '123456', 400);
   await verify(code, 201);
+  assert.equal((await request('/auth/google/profile', profile)).data.email, undefined);
   await verify(code, 400);
   const saved = await user();
   assert.equal(saved.displayName, 'Sam Test');
@@ -197,21 +215,24 @@ test('Google name import and single-use signup OTP grant immediate access', asyn
 
 test('OTP attempts, expiry and resend invalidate old codes', async () => {
   const email = 'again@example.test';
-  const { data } = await request('/auth/register', { body: { email, password }, status: 202 });
+  const profile = await consent('profile', undefined, 'another');
+  const { profileId } = (await request('/auth/google/profile', profile)).data;
+  const { data } = await request('/auth/register', { ...profile, body: { profileId, password }, status: 202 });
+  assert.equal(data.email, email);
   const { challenge } = data;
   const code = messages().find(m => m.to === email).text.match(/\b\d{6}\b/)[0];
   for (let i = 0; i < 5; i++) {
-    await request('/auth/verify', { body: { challenge, code: code === '111111' ? '222222' : '111111' }, status: 400 });
+    await request('/auth/verify', { ...profile, body: { challenge, code: code === '111111' ? '222222' : '111111' }, status: 400 });
   }
-  await request('/auth/verify', { body: { challenge, code }, status: 400 });
+  await request('/auth/verify', { ...profile, body: { challenge, code }, status: 400 });
   const records = mongoose.connection.db.collection('verifications');
   await records.updateOne({ email }, { $set: { resendAt: new Date(0) } });
-  const next = (await request('/auth/resend', { body: { challenge }, status: 202 })).data;
+  const next = (await request('/auth/resend', { ...profile, body: { challenge }, status: 202 })).data;
   assert.notEqual(next.challenge, challenge);
-  await request('/auth/verify', { body: { challenge, code }, status: 400 });
+  await request('/auth/verify', { ...profile, body: { challenge, code }, status: 400 });
   await records.updateOne({ email }, { $set: { expires: new Date(0) } });
   const fresh = messages().filter(m => m.to === email).at(-1).text.match(/\b\d{6}\b/)[0];
-  await request('/auth/verify', { body: { challenge: next.challenge, code: fresh }, status: 400 });
+  await request('/auth/verify', { ...profile, body: { challenge: next.challenge, code: fresh }, status: 400 });
 });
 
 const forgot = email => request('/auth/forgot-password', { body: { email }, status: 202 });
@@ -298,7 +319,9 @@ test('health, session lookup, guest access and invalid credentials', async () =>
 });
 
 test('duplicate registration is rejected', async () => {
-  await request('/auth/register', { body: { email: alice.email, password }, status: 409 });
+  const profile = await consent('profile');
+  const { profileId } = (await request('/auth/google/profile', profile)).data;
+  await request('/auth/register', { ...profile, body: { profileId, password }, status: 409 });
 });
 
 test('a write from an unapproved browser origin is refused', async () => {

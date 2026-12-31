@@ -14,6 +14,12 @@ globalThis.fetch = async (url, { body, headers }) => {
     return Response.json({ access_token: 'delivery', scope: 'openid email https://www.googleapis.com/auth/gmail.send' });
   }
   if (url === 'https://openidconnect.googleapis.com/v1/userinfo') {
+    if (headers.Authorization === 'Bearer another') {
+      return Response.json({ email: 'Again@Example.test', email_verified: true });
+    }
+    if (headers.Authorization === 'Bearer unverified') {
+      return Response.json({ email: 'unknown@example.test', email_verified: false });
+    }
     const email = ['Bearer sender', 'Bearer delivery'].includes(headers.Authorization) ? 'sender@example.test' : 'member@example.test';
     return Response.json({ email, name: 'Sam Test', email_verified: true });
   }

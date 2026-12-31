@@ -235,12 +235,18 @@
 }
 
 .fields .google-connect {
-  border: 1px solid var(--edge, #bcbfb7);
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  border: 1px solid #747775;
   padding: 12px 16px;
   background: #fff;
   border-radius: 5px;
-  color: #174739;
-  font-weight: 600;
+  color: #1f1f1f;
+  font-size: 14px;
+  font-weight: 500;
 }
+.fields .google-connect:hover { background: #f5f7fb; }
+.signup-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 14px; }
+.signup-divider::before, .signup-divider::after { content: ''; height: 1px; flex: 1; background: var(--border); }
+.signup-profile { display: grid; gap: 2px; background: #edf0e9; padding: 14px 16px; border-radius: 6px; overflow-wrap: anywhere; }
 .fields input[autocomplete="one-time-code"] { letter-spacing: .35em; text-align: center; font-variant-numeric: tabular-nums; }
 .fields p { overflow-wrap: anywhere; }

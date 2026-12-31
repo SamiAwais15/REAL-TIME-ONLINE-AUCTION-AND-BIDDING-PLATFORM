@@ -5,6 +5,7 @@ import { sendMail } from './mail.js';
 export const Verification = mongoose.model('Verification', new mongoose.Schema({
   email: { type: String, unique: true, required: true },
   challenge: { type: String, unique: true, required: true },
+  profileId: { type: String, required: true },
   digest: String, passwordHash: String, displayName: String, attempts: Number,
   resendAt: Date, expires: { type: Date, expires: 0 },
 }));
@@ -46,9 +47,10 @@ export async function issueCode(res, details, previous) {
 
 export const validChallenge = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
-export async function consumeCode(challenge, code, session) {
-  if (!validChallenge(challenge) || typeof code !== 'string' || !/^\d{6}$/.test(code)) return null;
-  const match = { challenge, attempts: { $lt: 5 }, expires: { $gt: new Date() } };
+export async function consumeCode(challenge, code, profileId, session) {
+  // A code keeps its own ten-minute lifetime, but only in the Google session that requested it.
+  if (!profileId || !validChallenge(challenge) || typeof code !== 'string' || !/^\d{6}$/.test(code)) return null;
+  const match = { challenge, profileId, attempts: { $lt: 5 }, expires: { $gt: new Date() } };
   const check = digest(challenge, code);
   const verified = await Verification.findOneAndDelete({ ...match, digest: check }, { session });
   if (!verified) {
